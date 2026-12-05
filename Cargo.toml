@@ -1,0 +1,34 @@
+[package]
+name = "analixy-crawler"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+csv = "1.4.0"
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "system_fonts", "wayland", "x11"] }
+ego-tree = "0.11"
+egui = { version = "0.38.0", default-features = false, features = ["default_fonts"] }
+egui_extras = { version = "0.38.0", default-features = false }
+encoding_rs = "0.8.44"
+flate2 = "1.1.11"
+futures-util = "0.3.34"
+httpdate = "1.0.3"
+psl = "2.1.271"
+quick-xml = "0.42.0"
+reqwest = { version = "0.12", default-features = false, features = ["brotli", "deflate", "gzip", "http2", "rustls-tls"] }
+rfd = "0.18.0"
+rusqlite = { version = "0.43.0", features = ["bundled", "fallible_uint"] }
+scraper = "0.29.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+url = "2.5.9"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu", "snapshot"] }
+tempfile = "3.27.0"
+
+[build-dependencies]
+winresource = "0.1.34"
