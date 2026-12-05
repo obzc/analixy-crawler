@@ -1,0 +1,36 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+  actions: write
+jobs:
+  release:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: rustup update stable
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu
+      - run: brew install mingw-w64 makensis
+      - run: cargo test --locked --lib --test crawl
+      - run: ./packaging/macos.sh
+      - run: ./packaging/windows.sh
+      # The website links to names without a version number.
+      - name: Rename packages and write checksums
+        run: |
+          cd dist
+          for f in macos-universal.dmg windows-x64-setup.exe windows-x64-portable.zip; do
+            mv "AnalixyCrawler-$VERSION-$f" "AnalixyCrawler-$f"
+          done
+          shasum -a 256 AnalixyCrawler-* > SHA256SUMS.txt
+      - run: gh release create "$GITHUB_REF_NAME" dist/AnalixyCrawler-* dist/SHA256SUMS.txt --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+      # Announce the new version only after the downloads exist.
+      - run: gh workflow run pages.yml --ref master

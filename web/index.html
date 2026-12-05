@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analixy Crawler — Free desktop SEO crawler for macOS and Windows</title>
+<meta name="description" content="Analixy Crawler is a free desktop SEO audit tool for macOS and Windows. It finds broken links, redirects and title, description and heading issues. Your data stays on your computer.">
+<link rel="canonical" href="https://obzc.github.io/analixy-crawler/">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <header>
+    <img src="logo.svg" alt="" width="72" height="72">
+    <h1>Analixy Crawler</h1>
+    <p class="lead">A free, open source desktop SEO crawler. Audit your site without an account; your crawl data stays on your computer.</p>
+  </header>
+
+  <section aria-labelledby="download">
+    <h2 id="download">Download <span id="version"></span></h2>
+    <div class="cards">
+      <div class="card">
+        <h3>macOS</h3>
+        <p>macOS 11 or later, Apple Silicon and Intel.</p>
+        <a class="button" href="https://github.com/obzc/analixy-crawler/releases/latest/download/AnalixyCrawler-macos-universal.dmg">Download DMG</a>
+      </div>
+      <div class="card">
+        <h3>Windows</h3>
+        <p>64-bit Windows. No administrator rights needed.</p>
+        <a class="button" href="https://github.com/obzc/analixy-crawler/releases/latest/download/AnalixyCrawler-windows-x64-setup.exe">Download installer</a>
+        <a class="secondary" href="https://github.com/obzc/analixy-crawler/releases/latest/download/AnalixyCrawler-windows-x64-portable.zip">Portable ZIP</a>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>What it checks</h2>
+    <ul>
+      <li>Broken internal links and server errors</li>
+      <li>Redirects, redirect chains and loops</li>
+      <li>Missing, duplicate and badly sized titles and meta descriptions</li>
+      <li>Heading problems, canonical tags, robots.txt and sitemaps</li>
+      <li>CSV export of results and a broken link report</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>First launch</h2>
+    <p>The packages are not yet signed with a paid certificate, so your system will warn you the first time.</p>
+    <h3>macOS</h3>
+    <p>Drag the app to Applications and open it. If macOS blocks it, go to System Settings → Privacy &amp; Security and choose <strong>Open Anyway</strong>.</p>
+    <h3>Windows</h3>
+    <p>If SmartScreen appears, choose <strong>More info</strong> → <strong>Run anyway</strong>.</p>
+  </section>
+
+  <section>
+    <h2>Updating and privacy</h2>
+    <p>The app tells you when a new version is available. Download it here and install it over the old one; your projects are kept.</p>
+    <p>There is no account and no telemetry. Apart from the sites you crawl, the app only requests <a href="latest.json">latest.json</a> from this website at startup, and you can turn that off.</p>
+  </section>
+
+  <section>
+    <h2>Open source</h2>
+    <p>Analixy Crawler is free software under the GPL-3.0 license. <a href="https://github.com/obzc/analixy-crawler">Source code</a> · <a href="https://github.com/obzc/analixy-crawler/releases">All releases and checksums</a></p>
+  </section>
+</main>
+<script>
+  fetch("latest.json", { cache: "no-store" })
+    .then(r => r.ok ? r.json() : null)
+    .then(m => { if (m) document.getElementById("version").textContent = "version " + m.version; })
+    .catch(() => {});
+</script>
+</body>
+</html>

@@ -13,6 +13,7 @@ mod worker;
 use crate::audit::rules::{ERROR, WARNING, rule_title};
 use crate::crawler::{self, CrawlHandle};
 use crate::storage::{queries, status};
+use crate::update;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use worker::{Request, Response, Worker};
@@ -60,6 +61,10 @@ pub struct App {
     /// Silme onayı bekleyen proje.
     confirm_delete: Option<i64>,
     starting: bool,
+    /// Kontrol kapatıldıysa bu dosya vardır.
+    update_off: PathBuf,
+    update_check: Option<std::sync::mpsc::Receiver<String>>,
+    new_version: Option<String>,
 }
 
 impl App {
@@ -74,7 +79,11 @@ impl App {
                 let image = egui::ColorImage::from_rgba_unmultiplied(size, &icon.rgba);
                 ctx.load_texture("logo", image, egui::TextureOptions::LINEAR)
             });
+        let update_off = db.with_file_name("no-update-check");
         Self {
+            update_off,
+            update_check: None,
+            new_version: None,
             logo,
             db,
             worker,
@@ -100,6 +109,45 @@ impl App {
             confirm_delete: None,
             starting: false,
         }
+    }
+
+    /// Kullanıcı kapatmadıysa yeni sürümü arka planda kontrol eder.
+    pub fn check_updates(&mut self, ctx: &egui::Context) {
+        if !self.update_off.exists() {
+            self.update_check = Some(update::check(ctx.clone()));
+        }
+    }
+
+    /// Kenar çubuğunun altı: sürüm, kontrol ayarı ve yeni sürüm bildirimi.
+    fn version_info(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(4.0);
+        if let Some(version) = &self.new_version {
+            ui.colored_label(PRIMARY, format!("Version {version} is available"));
+            if ui.add(theme::primary_button("Download update")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(update::SITE));
+            }
+        }
+        let mut enabled = !self.update_off.exists();
+        if ui.checkbox(&mut enabled, "Check for updates").changed() {
+            let saved = if enabled {
+                std::fs::remove_file(&self.update_off)
+            } else {
+                std::fs::write(&self.update_off, "")
+            };
+            if let Err(e) = saved {
+                self.message = format!("Error: {e}");
+            } else if enabled {
+                self.check_updates(ui.ctx());
+            } else {
+                self.update_check = None;
+                self.new_version = None;
+            }
+        }
+        ui.label(
+            egui::RichText::new(format!("Version {}", update::CURRENT))
+                .small()
+                .color(theme::MUTED),
+        );
     }
 
     fn open_crawl(&mut self, project_id: i64, crawl_id: i64) {
@@ -150,6 +198,9 @@ impl App {
     }
 
     fn receive(&mut self) {
+        if let Some(Ok(version)) = self.update_check.as_ref().map(|r| r.try_recv()) {
+            self.new_version = Some(version);
+        }
         while let Ok(response) = self.worker.responses.try_recv() {
             match response {
                 Response::Projects(p) => self.projects = p,
@@ -593,7 +644,12 @@ impl App {
             .default_size(230.0)
             .resizable(true)
             .frame(theme::sidebar_frame())
-            .show(ui, |ui| self.sidebar(ui));
+            .show(ui, |ui| {
+                egui::Panel::bottom("version")
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| self.version_info(ui));
+                self.sidebar(ui);
+            });
         if !matches!(self.view, View::Home | View::Setup) {
             egui::Panel::top("toolbar")
                 .frame(theme::page_frame())

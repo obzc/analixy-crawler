@@ -29,7 +29,11 @@ fn main() -> Result<()> {
     eframe::run_native(
         "Analixy Crawler",
         options,
-        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, db)))),
+        Box::new(|cc| {
+            let mut app = App::new(&cc.egui_ctx, db);
+            app.check_updates(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("Could not start the interface: {e}"))?;
     drop(lock);

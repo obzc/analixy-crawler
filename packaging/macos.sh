@@ -16,7 +16,8 @@ rm -rf "$STAGE"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
 lipo -create target/aarch64-apple-darwin/release/analixy-crawler target/x86_64-apple-darwin/release/analixy-crawler \
     -output "$APP/Contents/MacOS/analixy-crawler"
-cp packaging/AppIcon.icns "$APP/Contents/Resources/"
+python3 packaging/licenses.py
+cp packaging/AppIcon.icns LICENSE target/THIRD_PARTY_LICENSES.txt "$APP/Contents/Resources/"
 sed "s/@VERSION@/$VERSION/g" packaging/Info.plist > "$APP/Contents/Info.plist"
 
 IDENTITY=${SIGN_IDENTITY:--}
