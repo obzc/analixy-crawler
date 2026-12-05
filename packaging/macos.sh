@@ -30,8 +30,12 @@ fi
 ln -s /Applications "$STAGE/Applications"
 DMG="dist/AnalixyCrawler-$VERSION-macos-universal.dmg"
 hdiutil create -volname "Analixy Crawler" -srcfolder "$STAGE" -format UDZO -ov "$DMG"
+if [ "$IDENTITY" != "-" ]; then
+    codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+fi
 if [ -n "${NOTARY_PROFILE:-}" ]; then
-    xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" --wait
+    xcrun notarytool submit "$DMG" --keychain-profile "$NOTARY_PROFILE" \
+        ${NOTARY_KEYCHAIN:+--keychain "$NOTARY_KEYCHAIN"} --wait
     xcrun stapler staple "$DMG"
 fi
 echo "Created $DMG"
