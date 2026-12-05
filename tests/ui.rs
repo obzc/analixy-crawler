@@ -1,4 +1,4 @@
-//! Gerçek arayüzü başsız sürer. `ANALIXY_SHOTS=<dizin>` verilirse ekran görüntüsü yazar.
+//! Drives the real interface headlessly. Writes screenshots if `ANALIXY_SHOTS=<dir>` is set.
 
 mod common;
 
@@ -19,7 +19,7 @@ fn step_until(h: &mut Ui, what: &str, mut ready: impl FnMut(&Ui) -> bool) {
         }
         assert!(
             started.elapsed() < Duration::from_secs(30),
-            "zaman aşımı: {what}"
+            "timed out: {what}"
         );
         std::thread::sleep(Duration::from_millis(15));
     }
@@ -37,7 +37,7 @@ fn click(h: &mut Ui, text: &str) {
     h.step();
 }
 
-/// Tam eşleşen ilk öğe (aynı URL birden çok sütunda görünür).
+/// First exact match (the same URL appears in several columns).
 fn click_first(h: &mut Ui, label: &str) {
     h.query_all_by_label(label).next().expect(label).click();
     h.step();
@@ -65,14 +65,17 @@ fn crawl_from_form_then_navigate_broken_link() {
         .wgpu()
         .build_eframe(|cc| App::new(&cc.egui_ctx, db.clone()));
     h.step();
-    shot(&mut h, "00-karsilama");
+    shot(&mut h, "00-welcome");
     click(&mut h, "Create project");
     step_until(&mut h, "form", |h| has(h, "Site URL"));
-    assert!(!has(&h, "Crawl scope"), "gelişmiş ayarlar kapalı olmalı");
-    shot(&mut h, "01-yeni-tarama");
+    assert!(
+        !has(&h, "Crawl scope"),
+        "advanced settings should be closed"
+    );
+    shot(&mut h, "01-new-crawl");
     click(&mut h, "Advanced");
-    step_until(&mut h, "gelişmiş", |h| has(h, "Scope and limits"));
-    shot(&mut h, "01b-gelismis");
+    step_until(&mut h, "advanced", |h| has(h, "Scope and limits"));
+    shot(&mut h, "01b-advanced");
     click(&mut h, "Advanced");
 
     let field = h.get_by_label("Site URL");
@@ -81,15 +84,15 @@ fn crawl_from_form_then_navigate_broken_link() {
     h.step();
     click(&mut h, "Start crawl");
 
-    // Tarama sürerken: duraklat, filtrele, satır aç, devam et.
-    step_until(&mut h, "pano", |h| has(h, "Health score"));
+    // While crawling: pause, filter, open a row, resume.
+    step_until(&mut h, "dashboard", |h| has(h, "Health score"));
     click(&mut h, "URL explorer");
-    step_until(&mut h, "satırlar", |h| {
+    step_until(&mut h, "rows", |h| {
         has(h, "Pause") && has(h, &site.url("/a"))
     });
-    // Ölçüt 7: tarama çalışırken filtre, kaydırma ve ayrıntı.
+    // Criterion 7: filtering, scrolling and details while a crawl is running.
     click(&mut h, "Pages");
-    step_until(&mut h, "çalışırken filtre", |h| has(h, &site.url("/a")));
+    step_until(&mut h, "filter while running", |h| has(h, &site.url("/a")));
     h.event(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
     h.event(egui::Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -100,73 +103,73 @@ fn crawl_from_form_then_navigate_broken_link() {
     });
     h.step();
     click_first(&mut h, &site.url("/b"));
-    step_until(&mut h, "çalışırken ayrıntı", |h| {
+    step_until(&mut h, "detail while running", |h| {
         has(h, "HTTP response headers")
     });
-    assert!(has(&h, "Pause"), "tarama hâlâ çalışıyor olmalı");
+    assert!(has(&h, "Pause"), "the crawl should still be running");
     click(&mut h, "× Close");
     click(&mut h, "All");
     click(&mut h, "Pause");
     step_until(&mut h, "paused", |h| has(h, "Paused"));
     click(&mut h, "Pages");
-    step_until(&mut h, "filtreli satır", |h| has(h, &site.url("/a")));
+    step_until(&mut h, "filtered row", |h| has(h, &site.url("/a")));
     click_first(&mut h, &site.url("/a"));
-    step_until(&mut h, "ayrıntı", |h| has(h, "HTTP response headers"));
-    shot(&mut h, "02-duraklatilmis-ayrinti");
+    step_until(&mut h, "detail", |h| has(h, "HTTP response headers"));
+    shot(&mut h, "02-paused-detail");
     click(&mut h, "× Close");
     click(&mut h, "Resume");
-    step_until(&mut h, "tamamlandı", |h| {
+    step_until(&mut h, "completed", |h| {
         h.query_all_by_label("Completed").next().is_some() && !has(h, "Pause")
     });
 
-    // Tarama bitince, açık ayrıntı yoksa pano gösterilir.
-    step_until(&mut h, "bitiş panosu", |h| {
+    // When the crawl ends with no details open, the dashboard is shown.
+    step_until(&mut h, "final dashboard", |h| {
         has(h, "active of") && !has(h, "provisional")
     });
-    shot(&mut h, "02b-pano");
+    shot(&mut h, "02b-dashboard");
     click(&mut h, "URL explorer");
     click(&mut h, "All");
-    step_until(&mut h, "tüm satırlar", |h| has(h, &site.url("/ok.png")));
-    shot(&mut h, "03-sonuclar");
+    step_until(&mut h, "all rows", |h| has(h, &site.url("/ok.png")));
+    shot(&mut h, "03-results");
     h.query_all_by_label(&site.url("/a"))
         .next()
         .unwrap()
         .click_secondary();
-    step_until(&mut h, "sağ tık menüsü", |h| has(h, "Copy row"));
-    shot(&mut h, "03b-sag-tik");
+    step_until(&mut h, "context menu", |h| has(h, "Copy row"));
+    shot(&mut h, "03b-context-menu");
     h.key_press(egui::Key::Escape);
     h.step();
     click(&mut h, "Issues (");
-    step_until(&mut h, "sorunlar", |h| has(h, "Broken internal link"));
-    shot(&mut h, "04-sorunlar");
+    step_until(&mut h, "issues", |h| has(h, "Broken internal link"));
+    shot(&mut h, "04-issues");
 
     click(&mut h, "External links");
-    step_until(&mut h, "dış linkler", |h| has(h, "targets"));
-    shot(&mut h, "04b-dis-linkler");
+    step_until(&mut h, "external links", |h| has(h, "targets"));
+    shot(&mut h, "04b-external-links");
     click(&mut h, "Issues (");
 
-    // Bulgu → etkilenen URL → kırık hedef → kaynak sayfa.
-    // İlk eşleşme kenar çubuğundaki menü öğesidir.
+    // Finding → affected URL → broken target → source page.
+    // The first match is the sidebar menu item.
     h.query_all_by_label_contains("Broken internal link")
         .next()
         .unwrap()
         .click();
-    step_until(&mut h, "etkilenenler", |h| {
+    step_until(&mut h, "affected", |h| {
         has(h, "2 URL") && h.query_all_by_label(&site.url("/b")).next().is_some()
     });
     click_first(&mut h, &site.url("/b"));
-    step_until(&mut h, "bulgu kanıtı", |h| has(h, "Yine kayıp"));
-    shot(&mut h, "05-bulgu");
+    step_until(&mut h, "finding evidence", |h| has(h, "Missing again"));
+    shot(&mut h, "05-finding");
     click(&mut h, "Open target URL");
-    step_until(&mut h, "hedef", |h| has(h, "Inlinks (2)"));
+    step_until(&mut h, "target", |h| has(h, "Inlinks (2)"));
     click(&mut h, "Inlinks (2)");
-    step_until(&mut h, "kaynaklar", |h| has(h, "Kayıp sayfa"));
-    assert!(has(&h, "Yine kayıp"));
-    shot(&mut h, "06-gelen-linkler");
-    // Örnek sitede site içi hedefler Outlinks'e düşmemeli.
+    step_until(&mut h, "sources", |h| has(h, "Missing page"));
+    assert!(has(&h, "Missing again"));
+    shot(&mut h, "06-inlinks");
+    // Internal targets of the sample site must not end up in Outlinks.
     assert!(has(&h, "Internal links ("));
     click(&mut h, "‹ Back");
-    // Sekme korunur; /b'ye dönüldüğünü bulgu sekmesinden doğrula.
+    // The tab is kept; confirm the return to /b through the findings tab.
     click(&mut h, "Findings (");
-    step_until(&mut h, "geri", |h| has(h, "Yine kayıp"));
+    step_until(&mut h, "back", |h| has(h, "Missing again"));
 }

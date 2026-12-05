@@ -1,5 +1,5 @@
-//! Tüm taramaya bağlı analizler: yönlendirme zincirleri, derinlik, gelen link,
-//! kırık linkler, yinelenenler, sitemap ve yetim sayfa adayları.
+//! Analyses that need the whole crawl: redirect chains, depth, inlinks,
+//! broken links, duplicates, sitemap and orphan page candidates.
 
 use super::rules::Finding;
 use crate::model::{CrawlSettings, Mode};
@@ -19,12 +19,12 @@ pub struct Hop {
 
 #[derive(Debug, PartialEq)]
 pub enum ChainEnd {
-    /// Zincir yönlendirmeyen bir adreste bitti.
+    /// The chain ended at a URL that does not redirect.
     Final,
     Loop,
 }
 
-/// `start` adresinden itibaren kayıtlı yönlendirme adımlarını yürür.
+/// Follows the recorded redirect steps starting at `start`.
 pub fn walk_chain(hops: &HashMap<String, Hop>, start: &str) -> (Vec<Hop>, ChainEnd) {
     let mut chain = Vec::new();
     let mut seen = HashSet::new();
@@ -45,7 +45,7 @@ struct Node {
     state: String,
 }
 
-/// Tek işlemde, tekrar çalıştırılabilir. `partial` kısmi tarama demektir.
+/// Single transaction, safe to run again. `partial` means an incomplete crawl.
 pub fn analyze(
     conn: &mut Connection,
     crawl_id: i64,
@@ -140,7 +140,7 @@ fn redirects(conn: &Connection, crawl_id: i64, settings: &CrawlSettings) -> Resu
             text.push_str(&format!(" → {}", last.location));
             text
         };
-        // -1: hedef alınamadı; 0: bilinmiyor (kapsam dışı / taranmadı / döngü).
+        // -1: target could not be fetched; 0: unknown (out of scope / not crawled / loop).
         let final_status = match (&end, nodes.get(&last.target_norm)) {
             (ChainEnd::Final, Some(n)) if n.state == "error" => -1,
             (ChainEnd::Final, Some(n)) => i64::from(n.status),
@@ -163,7 +163,7 @@ fn redirects(conn: &Connection, crawl_id: i64, settings: &CrawlSettings) -> Resu
     Ok(())
 }
 
-/// Gelen bağlantı: hedefe bağlantı veren farklı sayfa sayısı.
+/// Inlinks: number of distinct pages linking to the target.
 fn inlinks(conn: &Connection, crawl_id: i64) -> Result<()> {
     conn.execute_batch(
         "DROP TABLE IF EXISTS temp.inl;
@@ -188,7 +188,7 @@ fn inlinks(conn: &Connection, crawl_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Tıklama derinliği: başlangıçtan 0-1 BFS (link 1, yönlendirme 0).
+/// Click depth: 0-1 BFS from the start (link 1, redirect 0).
 fn depths(conn: &Connection, crawl_id: i64, settings: &CrawlSettings) -> Result<()> {
     if settings.mode == Mode::List || !settings.follows_links() {
         return Ok(());
@@ -250,7 +250,7 @@ fn depths(conn: &Connection, crawl_id: i64, settings: &CrawlSettings) -> Result<
     Ok(())
 }
 
-/// Hedefi 4xx/5xx veren veya alınamayan (yönlendirme sonrası dahil) linkler.
+/// Links whose target returns 4xx/5xx or cannot be fetched (also after redirects).
 pub const BROKEN_LINKS_SQL: &str = "
     SELECT l.source_id, s.normalized, l.target_url, l.target_norm, l.kind,
            CASE WHEN t.final_status <> 0 THEN t.final_status ELSE t.status END,
@@ -379,8 +379,8 @@ fn sitemap_report(conn: &Connection, crawl_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Yalnızca ek kaynaklardan (sitemap/liste) bilinen ve başlangıçtan iç linkle
-/// ulaşılamayan HTML sayfaları.
+/// HTML pages known only from extra sources (sitemap/list) and not reachable
+/// from the start through internal links.
 fn orphans(
     conn: &Connection,
     crawl_id: i64,

@@ -1,4 +1,4 @@
-//! Host başına paralellik, istek hızı ve 429 beklemesi.
+//! Per-host concurrency, request rate and 429 back-off.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -44,7 +44,7 @@ impl Limiter {
             .clone()
     }
 
-    /// İstek sırası gelene kadar bekler; izin istek bitene kadar tutulmalıdır.
+    /// Waits for the request's turn; the permit must be held until the request ends.
     pub async fn acquire(&self, name: &str) -> OwnedSemaphorePermit {
         let host = self.host(name);
         let permit = host
@@ -71,7 +71,7 @@ impl Limiter {
         }
     }
 
-    /// Retry-After: host'a yeni istek bu süre boyunca başlatılmaz.
+    /// Retry-After: no new request to the host is started during this period.
     pub fn penalize(&self, name: &str, delay: Duration) {
         let host = self.host(name);
         let mut next = host.next.lock().unwrap();

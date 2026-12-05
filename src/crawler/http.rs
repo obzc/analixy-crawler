@@ -1,4 +1,4 @@
-//! Tek istek, boyut sınırı, sınırlı yeniden deneme. Yönlendirme takip edilmez.
+//! Single request, size limit, bounded retries. Redirects are not followed.
 
 use super::limiter::Limiter;
 use crate::model::CrawlSettings;
@@ -49,7 +49,7 @@ impl Http {
         })
     }
 
-    /// 429/502/503/504, zaman aşımı ve bağlantı hatalarında sınırlı yeniden dener.
+    /// Retries a limited number of times on 429/502/503/504, timeouts and connection errors.
     pub async fn get(&self, url: &Url, max_bytes: usize) -> Result<Fetched, String> {
         let host = format!(
             "{}:{}",

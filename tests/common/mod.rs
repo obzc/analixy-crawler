@@ -1,4 +1,4 @@
-//! Testler ve `examples/test_site.rs` için küçük yerel HTTP sunucusu.
+//! Small local HTTP server for the tests and `examples/test_site.rs`.
 #![allow(dead_code)]
 
 use flate2::{Compression, write::GzEncoder};
@@ -25,7 +25,7 @@ impl Site {
     }
 }
 
-/// `port` 0 ise boş bir port seçilir. `delay` yalnızca /p/ sayfalarına uygulanır.
+/// If `port` is 0 a free port is chosen. `delay` applies only to /p/ pages.
 pub fn start(port: u16, delay: Duration) -> Site {
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -82,48 +82,49 @@ fn route(path: &str, base: &str, hit: usize) -> Reply {
         "/robots.txt" => (
             200,
             vec![("Content-Type", "text/plain".into())],
-            format!("User-agent: *\nDisallow: /gizli\nSitemap: {base}/sitemap.xml\n").into_bytes(),
+            format!("User-agent: *\nDisallow: /private\nSitemap: {base}/sitemap.xml\n")
+                .into_bytes(),
         ),
         "/" => html(page(
-            "Ana sayfa",
-            "<meta name=description content='Test sitesi'>",
-            "<nav><a href='/a'>Sayfa A</a> <a href='a#bolum'>A bölümü</a> <a href='/b'>Sayfa B</a></nav>\
-             <a href='/yok' rel='nofollow'>Kayıp sayfa</a> <a href='/r1'>Zincir</a>\
-             <a href='/dongu1'>Döngü</a> <a href='/noindex'>Noindex</a> <a href='/kanonik'>Kanonik</a>\
-             <a href='/gizli/x'>Gizli</a> <a href='https://example.invalid/'>Dış</a>\
-             <a href='/disari'>Dışarı yönlenen</a> <a href='/xrobots'>X</a> <a href='/hata'>500</a>\
-             <img src='/ok.png' alt='Tamam'><img src='/kayip.png'><img src='/ok.png' alt=''>\
-             <a href='/p/0'>Liste</a>",
+            "Home page",
+            "<meta name=description content='Test site'>",
+            "<nav><a href='/a'>Page A</a> <a href='a#section'>Section A</a> <a href='/b'>Page B</a></nav>\
+             <a href='/missing' rel='nofollow'>Missing page</a> <a href='/r1'>Chain</a>\
+             <a href='/loop1'>Loop</a> <a href='/noindex'>Noindex</a> <a href='/canonical'>Canonical</a>\
+             <a href='/private/x'>Private</a> <a href='https://example.invalid/'>External</a>\
+             <a href='/outside'>Redirects outside</a> <a href='/xrobots'>X</a> <a href='/error'>500</a>\
+             <img src='/ok.png' alt='OK'><img src='/missing.png'><img src='/ok.png' alt=''>\
+             <a href='/p/0'>List</a>",
         )),
         "/a" => html(page(
-            "Aynı Başlık",
+            "Same Title",
             "",
-            "<p>A içeriği</p><a href='/derin'>Derin</a>",
+            "<p>A content</p><a href='/deep'>Deep</a>",
         )),
         "/b" => html(page(
-            "Aynı Başlık",
+            "Same Title",
             "",
-            "<p>B içeriği</p><a href='/yok'>Yine kayıp</a>",
+            "<p>B content</p><a href='/missing'>Missing again</a>",
         )),
-        "/derin" => html(page("Derin sayfa", "", "<a href='/'>Ana</a>")),
+        "/deep" => html(page("Deep page", "", "<a href='/'>Home</a>")),
         "/r1" => redirect(301, "/r2"),
-        "/r2" => redirect(302, "/son"),
-        "/son" => html(page("Son hedef", "", "")),
-        "/dongu1" => redirect(301, "/dongu2"),
-        "/dongu2" => redirect(301, "/dongu1"),
-        "/disari" => redirect(301, "http://example.invalid/hedef"),
-        "/noindex" => html(page("Gizlenen", "<meta name=robots content=noindex>", "")),
+        "/r2" => redirect(302, "/final"),
+        "/final" => html(page("Final target", "", "")),
+        "/loop1" => redirect(301, "/loop2"),
+        "/loop2" => redirect(301, "/loop1"),
+        "/outside" => redirect(301, "http://example.invalid/target"),
+        "/noindex" => html(page("Hidden", "<meta name=robots content=noindex>", "")),
         "/xrobots" => {
-            let mut reply = html(page("Başlık X", "", ""));
+            let mut reply = html(page("Title X", "", ""));
             reply.1.push(("X-Robots-Tag", "noindex".into()));
             reply
         }
-        "/kanonik" => html(page("Kanonik", "<link rel=canonical href='/a'>", "")),
-        "/yetim" => html(page("Yetim", "", "<a href='/yetim-alt'>alt</a>")),
-        "/yetim-alt" => html(page("Yetim alt", "", "")),
-        "/hata" => (500, vec![], b"x".to_vec()),
-        "/bekle429" if hit == 1 => (429, vec![("Retry-After", "1".into())], Vec::new()),
-        "/bekle429" => html(page("Sonunda", "", "")),
+        "/canonical" => html(page("Canonical", "<link rel=canonical href='/a'>", "")),
+        "/orphan" => html(page("Orphan", "", "<a href='/orphan-child'>child</a>")),
+        "/orphan-child" => html(page("Orphan child", "", "")),
+        "/error" => (500, vec![], b"x".to_vec()),
+        "/wait429" if hit == 1 => (429, vec![("Retry-After", "1".into())], Vec::new()),
+        "/wait429" => html(page("Finally", "", "")),
         "/ok.png" => (
             200,
             vec![("Content-Type", "image/png".into())],
@@ -135,7 +136,7 @@ fn route(path: &str, base: &str, hit: usize) -> Reply {
         )),
         "/sm1.xml.gz" => {
             let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-            gz.write_all(urlset(base, &["/a", "/yetim", "/yok", "/noindex"]).as_bytes())
+            gz.write_all(urlset(base, &["/a", "/orphan", "/missing", "/noindex"]).as_bytes())
                 .unwrap();
             (
                 200,
@@ -143,16 +144,16 @@ fn route(path: &str, base: &str, hit: usize) -> Reply {
                 gz.finish().unwrap(),
             )
         }
-        "/sm2.xml" => xml(urlset(base, &["/r1", "/kanonik", "/hata"])),
-        // 0..60 arası zincir sayfaları: duraklatma testleri için.
+        "/sm2.xml" => xml(urlset(base, &["/r1", "/canonical", "/error"])),
+        // Chain of pages 0..60, used by the pause tests.
         p => match p.strip_prefix("/p/").and_then(|n| n.parse::<u32>().ok()) {
             Some(n) if n < 60 => {
                 let next = if n < 59 {
-                    format!("<a href='/p/{}'>sonraki</a>", n + 1)
+                    format!("<a href='/p/{}'>next</a>", n + 1)
                 } else {
                     String::new()
                 };
-                html(page(&format!("Parça {n}"), "", &next))
+                html(page(&format!("Part {n}"), "", &next))
             }
             _ => (
                 404,

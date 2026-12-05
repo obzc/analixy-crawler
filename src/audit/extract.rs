@@ -7,14 +7,14 @@ const MAX_FIELD_CHARS: usize = 1000;
 
 #[derive(Clone, Debug, Default)]
 pub struct LinkFact {
-    /// Çözülmüş hedef; fragment korunur.
+    /// Resolved target; the fragment is kept.
     pub url: String,
     pub norm: String,
-    /// "a" veya "img".
+    /// "a" or "img".
     pub kind: &'static str,
     pub anchor: String,
     pub rel: String,
-    /// Görselde `None` = alt yok, `Some("")` = boş alt.
+    /// For images, `None` = no alt, `Some("")` = empty alt.
     pub alt: Option<String>,
     pub position: String,
 }
@@ -25,7 +25,7 @@ pub struct PageFacts {
     pub descriptions: Vec<String>,
     pub h1: Vec<String>,
     pub h2: Vec<String>,
-    /// Mutlak adrese çözülmüş canonical değerleri.
+    /// Canonical values resolved to absolute URLs.
     pub canonicals: Vec<String>,
     pub meta_robots: String,
     pub word_count: usize,
@@ -34,7 +34,7 @@ pub struct PageFacts {
     pub links_truncated: bool,
 }
 
-/// Karakter kodlaması: HTTP başlığı, sonra <meta>, yoksa UTF-8.
+/// Character encoding: HTTP header, then <meta>, otherwise UTF-8.
 pub fn decode(body: &[u8], content_type: &str) -> String {
     let from_label = |s: &str| {
         let lower = s.to_ascii_lowercase();
@@ -74,7 +74,7 @@ fn text_of(element: ElementRef) -> String {
     collapse(&element.text().collect::<Vec<_>>().join(" "))
 }
 
-/// Öğenin konumu: "html > body > nav > a:nth-of-type(2)".
+/// Element position: "html > body > nav > a:nth-of-type(2)".
 fn position(element: ElementRef) -> String {
     let mut parts = Vec::new();
     let mut current = Some(element);
@@ -96,7 +96,7 @@ fn position(element: ElementRef) -> String {
     parts.join(" > ")
 }
 
-/// Görünür gövde metni (script/style/noscript/template hariç).
+/// Visible body text (excluding script/style/noscript/template).
 fn visible_text(document: &Html) -> String {
     let mut out = String::new();
     let Some(body) = document.select(&selector("body")).next() else {
@@ -117,7 +117,7 @@ fn visible_text(document: &Html) -> String {
                     "script" | "style" | "noscript" | "template" | "svg"
                 ) => {}
             _ => {
-                // Ters sırayla it: belge sırası korunur.
+                // Push in reverse order so document order is kept.
                 let mut child = node.last_child();
                 while let Some(c) = child {
                     stack.push(c);
@@ -138,7 +138,7 @@ pub fn extract(html: &str, page_url: &Url, max_links: usize) -> PageFacts {
         .unwrap_or_else(|| page_url.clone());
 
     let mut facts = PageFacts {
-        // SVG içindeki <title> sayfa başlığı değildir.
+        // A <title> inside SVG is not the page title.
         titles: document
             .select(&selector("title"))
             .filter(|e| &*e.value().name.ns == "http://www.w3.org/1999/xhtml")
@@ -238,10 +238,10 @@ mod tests {
         let html = r#"<html><head><base href="/dir/"><title> A  B </title>
             <meta name="Description" content="d"><meta name="robots" content="noindex">
             <link rel="canonical" href="c"></head><body><h1>H</h1>
-            <script>var x = "gizli";</script>
-            <nav><a href="p#s" rel="nofollow">Metin</a></nav>
-            <img src="a.png"><img src="b.png" alt=""><svg><title>ikon</title></svg>
-            <p>bir iki üç</p></body></html>"#;
+            <script>var x = "hidden";</script>
+            <nav><a href="p#s" rel="nofollow">Text</a></nav>
+            <img src="a.png"><img src="b.png" alt=""><svg><title>icon</title></svg>
+            <p>one two three</p></body></html>"#;
         let page = Url::parse("https://e.com/x/y").unwrap();
         let facts = extract(html, &page, 100);
         assert_eq!(facts.titles, ["A B"]);
@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(facts.canonicals, ["https://e.com/dir/c"]);
         assert_eq!(facts.links[0].url, "https://e.com/dir/p#s");
         assert_eq!(facts.links[0].norm, "https://e.com/dir/p");
-        assert_eq!(facts.links[0].anchor, "Metin");
+        assert_eq!(facts.links[0].anchor, "Text");
         assert!(facts.links[0].position.ends_with("nav > a"));
         assert_eq!(facts.links[1].alt, None);
         assert_eq!(facts.links[2].alt.as_deref(), Some(""));

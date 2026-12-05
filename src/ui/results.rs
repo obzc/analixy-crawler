@@ -1,4 +1,4 @@
-//! Sonuç tablosu: yalnızca görünür aralık ve çevresi istenir.
+//! Results table: only the visible range and its surroundings are requested.
 
 use super::worker::{Request, Worker};
 use crate::storage::queries::{COLUMNS, Filter, GridQuery, Row};
@@ -15,7 +15,7 @@ pub struct Results {
     pub query: GridQuery,
     pub total: usize,
     generation: u64,
-    /// Canlı taramada artar; eski sayfalar yenisi gelene kadar gösterilir.
+    /// Increases during a live crawl; old pages are shown until new ones arrive.
     epoch: u64,
     pages: HashMap<usize, (u64, Vec<Row>)>,
     in_flight: HashSet<usize>,
@@ -24,7 +24,7 @@ pub struct Results {
 }
 
 impl Results {
-    /// Sorgu değişti: her şeyi at.
+    /// The query changed: discard everything.
     pub fn reset(&mut self, worker: &Worker) {
         self.generation = worker.generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.pages.clear();
@@ -35,7 +35,7 @@ impl Results {
         self.request_count(worker);
     }
 
-    /// Hata sonrası yanıtsız kalan istekler yeniden yapılabilsin.
+    /// Lets requests left unanswered after an error be made again.
     pub fn retry(&mut self) {
         self.in_flight.clear();
         self.count_pending = false;
@@ -82,7 +82,7 @@ impl Results {
         if fresh || !self.in_flight.insert(index) {
             return;
         }
-        // Önceki sayfa güncelse anahtar tabanlı devam et.
+        // Continue by keyset if the previous page is current.
         let after = index
             .checked_sub(1)
             .and_then(|i| self.pages.get(&i))
@@ -99,7 +99,7 @@ impl Results {
         });
     }
 
-    /// Arama ve filtre çubuğu.
+    /// Search and filter bar.
     pub fn filter_bar(&mut self, ui: &mut egui::Ui, worker: &Worker) {
         let before = self.query.clone();
         ui.horizontal_wrapped(|ui| {
@@ -128,7 +128,7 @@ impl Results {
         }
     }
 
-    /// Tıklanan satırın URL kimliğini döndürür.
+    /// Returns the URL id of the clicked row.
     pub fn table(
         &mut self,
         ui: &mut egui::Ui,
@@ -219,7 +219,7 @@ impl Results {
 
         if let Some((first, last)) = visible {
             let last_page = self.total.saturating_sub(1) / PAGE_SIZE;
-            // Sayfa sınırına yaklaşınca komşusunu da getir.
+            // Fetch the neighbouring page when close to a page boundary.
             let from = first.saturating_sub(PAGE_SIZE / 4) / PAGE_SIZE;
             let to = ((last + PAGE_SIZE / 4) / PAGE_SIZE).min(last_page);
             for index in from..=to {
@@ -227,7 +227,7 @@ impl Results {
             }
         }
         if let Some(i) = sort_clicked {
-            // artan → azalan → keşif sırası
+            // ascending → descending → discovery order
             (self.query.sort, self.query.descending) =
                 match (self.query.sort, self.query.descending) {
                     (Some(c), false) if c == i => (Some(i), true),

@@ -43,7 +43,7 @@ fn crawl(db: &Path, settings: &CrawlSettings) -> (Connection, i64) {
     (storage::open(db).unwrap(), id)
 }
 
-/// Kuralın bulunduğu yollar (sıralı).
+/// Paths that have the rule (sorted).
 fn paths(conn: &Connection, id: i64, rule: &str, base: &str) -> Vec<String> {
     conn.prepare(
         "SELECT DISTINCT u.norm FROM findings f JOIN crawl_urls u ON u.id = f.url_id
@@ -88,34 +88,34 @@ fn site_mode_end_to_end() {
     assert_eq!(summary.pending, 0);
     assert!(!summary.url_limit_hit && !summary.depth_limit_hit);
 
-    assert_eq!(found("http_4xx"), ["/kayip.png", "/yok"]);
-    assert_eq!(found("http_5xx"), ["/hata"]);
+    assert_eq!(found("http_4xx"), ["/missing", "/missing.png"]);
+    assert_eq!(found("http_5xx"), ["/error"]);
     assert_eq!(found("redirect_chain"), ["/r1"]);
-    assert_eq!(found("redirect_loop"), ["/dongu1", "/dongu2"]);
-    assert_eq!(found("redirect_out_of_scope"), ["/disari"]);
+    assert_eq!(found("redirect_loop"), ["/loop1", "/loop2"]);
+    assert_eq!(found("redirect_out_of_scope"), ["/outside"]);
     assert_eq!(found("title_duplicate"), ["/a", "/b"]);
     assert_eq!(found("noindex"), ["/noindex", "/xrobots"]);
-    assert_eq!(found("canonical_other"), ["/kanonik"]);
+    assert_eq!(found("canonical_other"), ["/canonical"]);
     assert_eq!(found("broken_internal_link"), ["/", "/b"]);
     assert_eq!(found("broken_image"), ["/"]);
     assert_eq!(found("image_alt_missing"), ["/"]);
     assert_eq!(found("image_alt_empty"), ["/"]);
-    assert_eq!(found("robots_blocked"), ["/gizli/x"]);
-    assert_eq!(found("sitemap_4xx"), ["/yok"]);
-    assert_eq!(found("sitemap_5xx"), ["/hata"]);
+    assert_eq!(found("robots_blocked"), ["/private/x"]);
+    assert_eq!(found("sitemap_4xx"), ["/missing"]);
+    assert_eq!(found("sitemap_5xx"), ["/error"]);
     assert_eq!(found("sitemap_3xx"), ["/r1"]);
     assert_eq!(found("sitemap_noindex"), ["/noindex"]);
-    assert_eq!(found("sitemap_canonical_other"), ["/kanonik"]);
-    assert_eq!(found("orphan_candidate"), ["/yetim"]);
+    assert_eq!(found("sitemap_canonical_other"), ["/canonical"]);
+    assert_eq!(found("orphan_candidate"), ["/orphan"]);
 
-    // Engellenen ve kapsam dışı adresler istenmez; her adres bir kez istenir.
-    assert_eq!(site.hits("/gizli/x"), 0);
+    // Blocked and out-of-scope URLs are not requested; each URL is requested once.
+    assert_eq!(site.hits("/private/x"), 0);
     for (path, n) in site.all_hits() {
-        let retried = ["/hata"].contains(&path.as_str());
-        assert!(n == 1 || retried, "{path} {n} kez istendi");
+        let retried = ["/error"].contains(&path.as_str());
+        assert!(n == 1 || retried, "{path} was requested {n} times");
     }
 
-    // Derinlik, gelen link ve kırık linkten kaynağa gezinme.
+    // Depth, inlinks and navigation from a broken link to its source.
     let grid = |path: &str, column: &str| -> i64 {
         conn.query_row(
             &format!("SELECT {column} FROM url_grid WHERE crawl_id = ?1 AND normalized = ?2"),
@@ -125,10 +125,10 @@ fn site_mode_end_to_end() {
         .unwrap()
     };
     assert_eq!(grid("/", "depth"), 0);
-    assert_eq!(grid("/derin", "depth"), 2);
-    assert_eq!(grid("/son", "depth"), 1);
-    assert_eq!(grid("/yetim", "depth"), -1);
-    assert_eq!(grid("/yok", "inlinks"), 2);
+    assert_eq!(grid("/deep", "depth"), 2);
+    assert_eq!(grid("/final", "depth"), 1);
+    assert_eq!(grid("/orphan", "depth"), -1);
+    assert_eq!(grid("/missing", "inlinks"), 2);
     assert_eq!(grid("/r1", "final_status"), 200);
 
     let home = queries::detail(&conn, url_id(&conn, id, &site.url("/")))
@@ -139,32 +139,32 @@ fn site_mode_end_to_end() {
         .iter()
         .find(|f| f.rule == "broken_internal_link")
         .unwrap();
-    assert!(broken.evidence.contains("Kayıp sayfa") && broken.evidence.contains("404"));
+    assert!(broken.evidence.contains("Missing page") && broken.evidence.contains("404"));
     let target = queries::detail(&conn, broken.target_id.unwrap())
         .unwrap()
         .unwrap();
-    assert!(target.url.ends_with("/yok"));
+    assert!(target.url.ends_with("/missing"));
     let source = target
         .inlinks
         .iter()
-        .find(|l| l.anchor == "Kayıp sayfa")
+        .find(|l| l.anchor == "Missing page")
         .unwrap();
     assert_eq!(source.url_id, Some(home.id));
     assert_eq!(source.rel, "nofollow");
     assert!(
         home.outlinks
             .iter()
-            .any(|l| l.url.ends_with("/a#bolum") && l.anchor == "A bölümü")
+            .any(|l| l.url.ends_with("/a#section") && l.anchor == "Section A")
     );
 
     let csv = db.path.with_extension("broken.csv");
-    // /→/yok, /b→/yok, /→/hata (500), /→/kayip.png
+    // /→/missing, /b→/missing, /→/error (500), /→/missing.png
     assert_eq!(export::broken_links_csv(&conn, id, &csv).unwrap(), 4);
     let text = std::fs::read_to_string(csv).unwrap();
     assert!(text.contains(&format!(
-        "{},{},404,Kayıp sayfa",
+        "{},{},404,Missing page",
         site.url("/"),
-        site.url("/yok")
+        site.url("/missing")
     )));
 }
 
@@ -176,14 +176,14 @@ fn list_mode_checks_only_given_urls() {
     s.url_list = vec![
         site.url("/"),
         site.url("/r1"),
-        site.url("/yok"),
+        site.url("/missing"),
         site.url("/"),
     ];
     let (conn, id) = crawl(&db.path, &s);
-    // Yönlendirme adımları izlenir, sayfa linkleri izlenmez.
+    // Redirect steps are followed, page links are not.
     assert_eq!(
         crawled(&conn, id, &site.base),
-        ["/", "/r1", "/r2", "/son", "/yok"]
+        ["/", "/final", "/missing", "/r1", "/r2"]
     );
     assert_eq!(site.hits("/a"), 0);
     assert_eq!(site.hits("/"), 1);
@@ -200,24 +200,38 @@ fn sitemap_mode_with_and_without_following() {
     assert_eq!(
         crawled(&conn, id, &site.base),
         [
-            "/a", "/hata", "/kanonik", "/noindex", "/r1", "/r2", "/son", "/yetim", "/yok"
+            "/a",
+            "/canonical",
+            "/error",
+            "/final",
+            "/missing",
+            "/noindex",
+            "/orphan",
+            "/r1",
+            "/r2"
         ]
     );
-    assert_eq!(site.hits("/derin"), 0);
-    assert_eq!(paths(&conn, id, "sitemap_4xx", &site.base), ["/yok"]);
+    assert_eq!(site.hits("/deep"), 0);
+    assert_eq!(paths(&conn, id, "sitemap_4xx", &site.base), ["/missing"]);
 
     s.follow_links = true;
     let (conn, id) = crawl(&db.path, &s);
     let all = crawled(&conn, id, &site.base);
-    assert!(all.contains(&"/derin".to_owned()) && all.contains(&"/yetim-alt".to_owned()));
-    assert_eq!(paths(&conn, id, "orphan_candidate", &site.base), ["/yetim"]);
+    assert!(all.contains(&"/deep".to_owned()) && all.contains(&"/orphan-child".to_owned()));
+    assert_eq!(
+        paths(&conn, id, "orphan_candidate", &site.base),
+        ["/orphan"]
+    );
 }
 
 #[test]
 fn bad_sitemap_fails_with_reason() {
     let site = common::start(0, Duration::ZERO);
     let db = db();
-    let id = create(&db.path, &settings(Mode::Sitemap, &site.url("/yok.xml")));
+    let id = create(
+        &db.path,
+        &settings(Mode::Sitemap, &site.url("/missing.xml")),
+    );
     let handle = crawler::spawn(db.path.clone(), id);
     handle.wait();
     let s = queries::summary(&storage::open(&db.path).unwrap(), id).unwrap();
@@ -250,11 +264,11 @@ fn retry_after_is_honoured_without_duplicate_results() {
     let site = common::start(0, Duration::ZERO);
     let db = db();
     let mut s = settings(Mode::List, &site.base);
-    s.url_list = vec![site.url("/bekle429")];
+    s.url_list = vec![site.url("/wait429")];
     let started = Instant::now();
     let (conn, id) = crawl(&db.path, &s);
     assert!(started.elapsed() >= Duration::from_secs(1));
-    assert_eq!(site.hits("/bekle429"), 2);
+    assert_eq!(site.hits("/wait429"), 2);
     let rows = queries::page(
         &conn,
         &GridQuery {
@@ -291,7 +305,7 @@ fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {
     while !condition() {
         assert!(
             started.elapsed() < Duration::from_secs(30),
-            "zaman aşımı: {what}"
+            "timed out: {what}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -313,7 +327,7 @@ fn pause_resume_and_cancel() {
     let handle = crawler::spawn(db.path.clone(), id);
     let conn = storage::open(&db.path).unwrap();
     let done = || queries::summary(&conn, id).unwrap().done;
-    wait_until("ilk sonuçlar", || done() >= 5);
+    wait_until("first results", || done() >= 5);
     handle.pause();
     wait_until("paused", || {
         queries::summary(&conn, id).unwrap().status == status::PAUSED
@@ -332,7 +346,7 @@ fn pause_resume_and_cancel() {
 
     let id = create(&db.path, &chain_settings(&site.base));
     let handle = crawler::spawn(db.path.clone(), id);
-    wait_until("kısmi sonuç", || {
+    wait_until("partial result", || {
         queries::summary(&conn, id).unwrap().done >= 3
     });
     handle.cancel();
@@ -342,7 +356,7 @@ fn pause_resume_and_cancel() {
     assert!(summary.done >= 3 && summary.done < 60);
 }
 
-/// `killed_process_resumes` tarafından alt süreç olarak çalıştırılır.
+/// Run as a child process by `killed_process_resumes`.
 #[test]
 #[ignore]
 fn child_crawl() {
@@ -369,7 +383,7 @@ fn killed_process_resumes() {
         .spawn()
         .unwrap();
     let conn = storage::open(&db.path).unwrap();
-    wait_until("alt süreç sonuçları", || {
+    wait_until("child process results", || {
         queries::summary(&conn, id).unwrap().done >= 8
     });
     child.kill().unwrap();
@@ -400,7 +414,7 @@ fn killed_process_resumes() {
         assert_eq!(
             site.hits(&path),
             hits_before[&path],
-            "{path} yeniden tarandı"
+            "{path} was crawled again"
         );
     }
     let (facts, links): (i64, i64) = conn
@@ -485,7 +499,7 @@ fn paging_sorting_and_csv_agree() {
         assert_eq!(&record[0], row.cells[0]);
         assert_eq!(&record[1], row.cells[1]);
     }
-    // LIKE joker karakterleri düz metin sayılır.
+    // LIKE wildcards are treated as plain text.
     let query = GridQuery {
         crawl_id: id,
         search: "%".into(),

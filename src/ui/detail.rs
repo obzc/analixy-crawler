@@ -1,4 +1,4 @@
-//! Seçili URL'nin ayrıntısı. Bulgu → hedef URL → kaynak sayfa gezinmesi burada.
+//! Details of the selected URL, including finding → target → source navigation.
 
 use super::{findings, theme};
 use crate::storage::queries::{Detail, LinkRow};
@@ -29,7 +29,7 @@ pub fn show(
     focus: Option<&str>,
 ) -> Option<Action> {
     let mut action = None;
-    // Outlinks yalnızca başka alan adlarıdır; alt alan adları site içi sayılır.
+    // Outlinks are other domains only; subdomains count as internal.
     let (internal, external): (Vec<&LinkRow>, Vec<&LinkRow>) =
         detail.outlinks.iter().partition(|l| l.same_site);
     ui.horizontal(|ui| {
@@ -101,7 +101,7 @@ pub fn show(
                     if detail.findings.is_empty() {
                         ui.weak("No findings for this URL.");
                     }
-                    // Listede seçili bulgu en üstte ve çerçeveli gösterilir.
+                    // The finding selected in the list is shown first, with a frame.
                     let mut findings: Vec<_> = detail.findings.iter().enumerate().collect();
                     findings.sort_by_key(|(_, f)| focus != Some(f.rule.as_str()));
                     for (i, f) in findings {

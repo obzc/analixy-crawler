@@ -1,4 +1,4 @@
-//! RFC 9309 uyumlu robots.txt ayrıştırma ve eşleştirme.
+//! RFC 9309 compliant robots.txt parsing and matching.
 
 #[derive(Clone, Debug)]
 struct Rule {
@@ -11,7 +11,7 @@ struct Rule {
 pub struct Robots {
     rules: Vec<Rule>,
     group: String,
-    /// robots.txt alınamadıysa her şey engellenir; sebep burada tutulur.
+    /// If robots.txt could not be fetched everything is blocked; the reason is kept here.
     unreachable: Option<String>,
     pub sitemaps: Vec<String>,
 }
@@ -24,7 +24,7 @@ impl Robots {
         }
     }
 
-    /// `agent`, User-Agent başlığıdır; ürün adı `/` öncesidir.
+    /// `agent` is the User-Agent header; the product name is the part before `/`.
     pub fn parse(text: &str, agent: &str) -> Self {
         let token = agent
             .split(['/', ' '])
@@ -93,7 +93,7 @@ impl Robots {
         }
     }
 
-    /// Engelliyse sebebini döndürür. `path` yol + sorgudur.
+    /// Returns the reason if blocked. `path` is path + query.
     pub fn blocked(&self, path: &str) -> Option<String> {
         if let Some(reason) = &self.unreachable {
             return Some(format!("Could not fetch robots.txt: {reason}"));
@@ -102,7 +102,7 @@ impl Robots {
             return None;
         }
         let path = encode(path);
-        // En uzun kalıp kazanır; eşitlikte Allow.
+        // The longest pattern wins; on a tie, Allow.
         let best = self
             .rules
             .iter()
@@ -117,7 +117,7 @@ impl Robots {
     }
 }
 
-/// ASCII dışı baytları yüzde kodlar ve hex harflerini büyütür.
+/// Percent-encodes non-ASCII bytes and uppercases hex digits.
 fn encode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = String::with_capacity(s.len());
@@ -145,7 +145,7 @@ fn encode(s: &str) -> String {
     out
 }
 
-/// `*` herhangi bir dizi, sondaki `$` yol sonu. Geri izlemeli, doğrusal bellek.
+/// `*` is any sequence, a trailing `$` is end of path. Backtracking, linear memory.
 fn matches(pattern: &str, path: &str) -> bool {
     let (pattern, anchored) = match pattern.strip_suffix('$') {
         Some(p) => (p, true),

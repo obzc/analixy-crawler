@@ -1,8 +1,8 @@
-//! Açık tema ve ortak görsel parçalar.
+//! Light theme and shared visual pieces.
 
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke};
 
-/// Marka rengi (#2463EB).
+/// Brand color (#2463EB).
 pub const PRIMARY: Color32 = Color32::from_rgb(0x24, 0x63, 0xEB);
 pub const OK_COLOR: Color32 = Color32::from_rgb(0x15, 0x80, 0x3D);
 pub const ERROR_COLOR: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
@@ -13,7 +13,7 @@ pub const BORDER: Color32 = Color32::from_rgb(0xE5, 0xE7, 0xEB);
 const SUBTLE: Color32 = Color32::from_rgb(0xF9, 0xFA, 0xFB);
 const HOVER: Color32 = Color32::from_rgb(0xF3, 0xF4, 0xF6);
 
-/// Sistem temasından bağımsız olarak beyaz arayüz.
+/// A white interface regardless of the system theme.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Light);
     ctx.all_styles_mut(|style| {
@@ -79,7 +79,7 @@ pub fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
         .show(ui, |ui| ui.label(RichText::new(text).small().color(color)));
 }
 
-/// Sağ tık menüsü: (menü yazısı, panoya kopyalanacak metin). Boş metinler atlanır.
+/// Context menu: (menu label, text to copy). Empty texts are skipped.
 pub fn copy_menu(response: &egui::Response, items: &[(&str, &str)]) {
     response.context_menu(|ui| {
         ui.set_min_width(150.0);
@@ -92,7 +92,7 @@ pub fn copy_menu(response: &egui::Response, items: &[(&str, &str)]) {
     });
 }
 
-/// Sağ tıkla kopyalanabilen, satır kaydıran metin.
+/// Wrapping text that can be copied with a right click.
 pub fn copyable(ui: &mut egui::Ui, text: &str, rich: RichText) {
     let response = ui.add(egui::Label::new(rich).wrap().sense(egui::Sense::click()));
     copy_menu(&response, &[("Copy", text)]);

@@ -1,10 +1,10 @@
-//! Sürüm kontrolü: sitedeki `latest.json` okunur, yalnızca haber verilir.
-//! İndirme ve kurulum kullanıcıya bırakılır.
+//! Version check: reads `latest.json` from the website and only notifies.
+//! Downloading and installing are left to the user.
 
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-/// İndirme sayfası sabittir; manifestten adres alınmaz.
+/// The download page is fixed; no address is taken from the manifest.
 pub const SITE: &str = "https://obzc.github.io/analixy-crawler/";
 const MANIFEST: &str = "https://obzc.github.io/analixy-crawler/latest.json";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -15,7 +15,7 @@ fn parse(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(v)
 }
 
-/// Manifestteki sürüm `current`tan yeniyse onu döndürür.
+/// Returns the manifest version if it is newer than `current`.
 fn newer(manifest: &str, current: &str) -> Option<String> {
     let json: serde_json::Value = serde_json::from_str(manifest).ok()?;
     let latest = json.get("version")?.as_str()?;
@@ -35,8 +35,8 @@ async fn fetch(url: &str) -> reqwest::Result<String> {
         .await
 }
 
-/// Arka planda bir kez kontrol eder. Ağ hataları sessizce yok sayılır.
-/// `ANALIXY_UPDATE_URL` deneme için manifest adresini değiştirir.
+/// Checks once in the background. Network errors are silently ignored.
+/// `ANALIXY_UPDATE_URL` overrides the manifest address for testing.
 pub fn check(ctx: egui::Context) -> Receiver<String> {
     let (sender, receiver) = channel();
     std::thread::spawn(move || {

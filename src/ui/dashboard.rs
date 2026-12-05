@@ -1,4 +1,4 @@
-//! Site sağlığı panosu: skor, önceliğe göre sayaçlar ve kategori kartları.
+//! Site health dashboard: score, counters per severity and category cards.
 
 use super::theme::{self, ERROR_COLOR, MUTED, OK_COLOR, PRIMARY, TEXT, WARN_COLOR};
 use crate::audit::rules::{ERROR, RULES, WARNING, rule_title, severity};
@@ -165,7 +165,7 @@ pub fn show(
                                 ui.set_min_height(28.0 + lines as f32 * 24.0);
                                 ui.label(RichText::new(*title).strong().color(TEXT));
                                 if rows.is_empty() {
-                                    // Site geneli bulgular tarama bitince hesaplanır.
+                                    // Site-wide findings are computed when the crawl finishes.
                                     if finished {
                                         ui.colored_label(OK_COLOR, "No issues");
                                     } else {

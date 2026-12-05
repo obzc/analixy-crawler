@@ -1,11 +1,11 @@
-//! Bulgu kartları: kanıt metni okunur parçalara ayrılıp çizilir.
+//! Finding cards: evidence text is split into readable parts and drawn.
 
 use super::theme::{self, ERROR_COLOR, MUTED, PRIMARY, TEXT, WARN_COLOR};
 use crate::audit::rules::{ERROR, WARNING, rule_title};
 use crate::storage::queries::FindingRow;
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke};
 
-/// Kanıt metninin yapısı. Tanınmayan biçim olduğu gibi gösterilir.
+/// Structure of the evidence text. Unrecognized formats are shown as is.
 #[derive(Debug, PartialEq)]
 enum Evidence<'a> {
     Length {
@@ -19,7 +19,7 @@ enum Evidence<'a> {
     },
     Images {
         summary: &'a str,
-        /// (adres, HTML konumu)
+        /// (URL, HTML position)
         items: Vec<(&'a str, &'a str)>,
     },
     Shared {
@@ -27,7 +27,7 @@ enum Evidence<'a> {
         count: &'a str,
         example: &'a str,
     },
-    /// (anahtar, değer); anahtarsız satırın anahtarı boştur.
+    /// (key, value); a line without a key has an empty key.
     Fields(Vec<(&'a str, &'a str)>),
 }
 
@@ -95,7 +95,7 @@ fn parse(text: &str) -> Evidence<'_> {
         })
         .collect();
     if let [("", line)] = fields[..] {
-        // Yönlendirme zinciri ve yan yana canonical değerleri.
+        // Redirect chains and side-by-side canonical values.
         for separator in [" → ", " | "] {
             if line.contains(separator) {
                 return Evidence::List {
@@ -108,7 +108,7 @@ fn parse(text: &str) -> Evidence<'_> {
     Evidence::Fields(fields)
 }
 
-/// Kısa düzeltme önerisi.
+/// Short suggestion for a fix.
 fn hint(rule: &str) -> &'static str {
     match rule {
         "http_4xx" => "Restore the page, or remove or redirect the links that point to it.",
@@ -157,7 +157,7 @@ fn hint(rule: &str) -> &'static str {
     }
 }
 
-/// "Open target URL" tıklanırsa hedefin kimliğini döndürür.
+/// Returns the target id when "Open target URL" is clicked.
 pub fn card(ui: &mut egui::Ui, finding: &FindingRow, url_id: i64, focused: bool) -> Option<i64> {
     let (level, color) = match finding.severity {
         ERROR => ("Error", ERROR_COLOR),

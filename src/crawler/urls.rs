@@ -1,15 +1,15 @@
-//! URL çözümleme, normalizasyon ve kapsam.
+//! URL parsing, normalization and scope.
 
 use crate::model::{CrawlSettings, Mode, Scope};
 use url::Url;
 
-/// Yalnızca http(s) adresleri kabul eder.
+/// Accepts only http(s) URLs.
 pub fn parse(input: &str) -> Option<Url> {
     let url = Url::parse(input.trim()).ok()?;
     (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()).then_some(url)
 }
 
-/// Kullanıcı girişi: şema yoksa https varsayılır.
+/// User input: https is assumed when there is no scheme.
 pub fn parse_user_input(input: &str) -> Option<Url> {
     let input = input.trim();
     if input.is_empty() {
@@ -26,9 +26,9 @@ pub fn resolve(base: &Url, href: &str) -> Option<Url> {
     (matches!(url.scheme(), "http" | "https") && url.host_str().is_some()).then_some(url)
 }
 
-/// Tekilleştirme anahtarı. Şema/host küçültme, varsayılan port ve nokta
-/// segmentleri `url` crate'ince yapılır. Fragment atılır, yüzde kodlarının
-/// hex harfleri büyütülür. Sorgu ve sondaki `/` korunur.
+/// Deduplication key. Lowercasing scheme/host, default port and dot segments
+/// are handled by the `url` crate. The fragment is dropped and hex digits of
+/// percent escapes are uppercased. The query and trailing `/` are kept.
 pub fn normalize(url: &Url) -> String {
     let mut url = url.clone();
     url.set_fragment(None);
@@ -84,7 +84,7 @@ impl ScopeRules {
                 }
             })
             .collect();
-        // Liste modunda dizin kısıtı anlamsızdır.
+        // A directory restriction is meaningless in list mode.
         let scope = match (settings.mode, settings.scope) {
             (Mode::List | Mode::Sitemap, Scope::Path) => Scope::Host,
             (_, s) => s,
@@ -107,8 +107,8 @@ impl ScopeRules {
     }
 }
 
-/// İki adres aynı ana alan adında mı (alt alan adları dahil). Ortak sonek
-/// listesine bakılır; IP ve tek etiketli adlarda host birebir eşleşmelidir.
+/// Whether two URLs share the same registrable domain (subdomains included). Uses the
+/// public suffix list; for IPs and single-label names the host must match exactly.
 pub fn same_site(a: &str, b: &str) -> bool {
     fn key(value: &str) -> Option<String> {
         let url = url::Url::parse(value).ok()?;
@@ -148,8 +148,8 @@ mod tests {
         );
         assert_eq!(norm("https://example.com/a?"), "https://example.com/a?");
         assert_eq!(
-            norm("https://example.com/%c3%bc"),
-            norm("https://example.com/ü")
+            norm("https://example.com/%c3%a9"),
+            norm("https://example.com/é")
         );
     }
 
@@ -191,14 +191,14 @@ mod same_site_tests {
 
     #[test]
     fn compares_registrable_domains() {
-        let page = "https://rastgele.net/a";
-        assert!(same_site(page, "https://en.rastgele.net/"));
-        assert!(same_site(page, "http://www.rastgele.net/x"));
+        let page = "https://example.net/a";
+        assert!(same_site(page, "https://en.example.net/"));
+        assert!(same_site(page, "http://www.example.net/x"));
         assert!(!same_site(page, "https://quranenc.com/"));
-        assert!(!same_site(page, "https://rastgele.net.evil.com/"));
+        assert!(!same_site(page, "https://example.net.evil.com/"));
         assert!(!same_site("https://a.com.tr/", "https://b.com.tr/"));
         assert!(!same_site("https://a.github.io/", "https://b.github.io/"));
         assert!(!same_site("http://127.0.0.1/", "http://10.0.0.1/"));
-        assert!(!same_site(page, "mailto:x@rastgele.net"));
+        assert!(!same_site(page, "mailto:x@example.net"));
     }
 }

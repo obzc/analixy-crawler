@@ -1,5 +1,5 @@
-//! Analixy Crawler: yerel çalışan SEO tarayıcısı.
-//! `crawler`, `audit`, `storage` ve `export` arayüzden bağımsızdır.
+//! Analixy Crawler: an SEO crawler that runs locally.
+//! `crawler`, `audit`, `storage` and `export` are independent of the interface.
 
 pub mod audit;
 pub mod crawler;

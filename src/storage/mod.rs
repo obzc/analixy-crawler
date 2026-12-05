@@ -1,4 +1,4 @@
-//! SQLite bağlantısı, migration, proje/tarama kayıtları.
+//! SQLite connection, migrations, project/crawl records.
 
 pub mod queries;
 pub mod write;
@@ -23,7 +23,7 @@ pub mod status {
     pub const FAILED: &str = "failed";
 }
 
-/// Uygulama veri dizini; `ANALIXY_DATA_DIR` ile değiştirilebilir.
+/// Application data directory; can be overridden with `ANALIXY_DATA_DIR`.
 pub fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("ANALIXY_DATA_DIR") {
         return Ok(dir.into());
@@ -66,8 +66,8 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// Uygulama açılışında: yarıda kalan taramaları ve isteklerini güvenle kuyruğa döndürür.
-/// Yalnızca başka bir örnek çalışmıyorken çağrılmalıdır.
+/// At startup: safely returns unfinished crawls and their requests to the queue.
+/// Must only be called while no other instance is running.
 pub fn recover_interrupted(conn: &Connection) -> Result<()> {
     conn.execute(
         "UPDATE crawl_urls SET state = 'pending' WHERE state = 'in_progress'",

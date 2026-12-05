@@ -103,7 +103,7 @@ CREATE TABLE findings (
 CREATE INDEX findings_rule ON findings (crawl_id, rule, url_id);
 CREATE INDEX findings_url ON findings (url_id);
 
--- Tablo için okuma modeli: sıralama/filtre tek tabloda, NULL yok (anahtar tabanlı sayfalama).
+-- Read model for the table: sorting/filtering on one table, no NULLs (keyset pagination).
 CREATE TABLE url_grid (
     url_id INTEGER PRIMARY KEY REFERENCES crawl_urls(id) ON DELETE CASCADE,
     crawl_id INTEGER NOT NULL,

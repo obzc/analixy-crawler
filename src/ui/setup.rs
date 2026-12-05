@@ -1,4 +1,4 @@
-//! Yeni tarama formu.
+//! New crawl form.
 
 use super::theme;
 use crate::crawler::urls;
@@ -6,7 +6,7 @@ use crate::model::{CrawlSettings, Mode, Scope};
 
 #[derive(Default)]
 pub struct Form {
-    /// Var olan projeye eklenecekse kimliği.
+    /// Id of the existing project to add to, if any.
     pub project: Option<(i64, String)>,
     pub name: String,
     pub settings: CrawlSettings,
@@ -15,7 +15,7 @@ pub struct Form {
 }
 
 impl Form {
-    /// Girdi geçerliyse tarama ayarlarını döndürür.
+    /// Returns the crawl settings if the input is valid.
     fn build(&self) -> Result<CrawlSettings, String> {
         let mut s = self.settings.clone();
         s.url_list = self
@@ -111,7 +111,7 @@ impl Form {
         }
         ui.add_space(10.0);
         egui::CollapsingHeader::new("Advanced")
-            // URL listesi kipinde zorunlu alan burada; kapalı kalmasın.
+            // The URL list is required in list mode, so keep this section open.
             .open((mode == Mode::List).then_some(true))
             .show(ui, |ui| self.advanced(ui));
         ui.add_space(14.0);
@@ -245,8 +245,8 @@ impl Form {
     }
 }
 
-/// Satır başına bir URL. CSV'de ilk sütun alınır; düz metinde virgüllü
-/// URL'ler bölünmez. Başlık satırı gibi adres olmayanlar atlanır.
+/// One URL per line. For CSV the first column is used; in plain text, URLs with
+/// commas are not split. Non-URL lines such as headers are skipped.
 fn urls_from_file(text: &str, csv: bool) -> String {
     text.trim_start_matches('\u{feff}')
         .lines()

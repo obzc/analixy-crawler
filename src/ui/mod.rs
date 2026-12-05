@@ -1,5 +1,5 @@
-//! egui arayüzü. İş kuralları çekirdek modüllerdedir; burada yalnızca durum
-//! ve komutlar vardır.
+//! egui interface. Business rules live in the core modules; only state and
+//! commands are here.
 
 mod dashboard;
 mod detail;
@@ -20,7 +20,7 @@ use worker::{Request, Response, Worker};
 
 use theme::{OK_COLOR, PRIMARY};
 
-/// Pencere ikonu ve kenar çubuğu logosu.
+/// Window icon and sidebar logo.
 pub const LOGO_PNG: &[u8] = include_bytes!("../../packaging/logo-256.png");
 const REFRESH: Duration = Duration::from_millis(1000);
 
@@ -48,7 +48,7 @@ pub struct App {
     summary: queries::CrawlSummary,
     issues: Vec<queries::IssueRow>,
     health: queries::Health,
-    /// Kenar çubuğunda bulgular açık mı.
+    /// Whether the findings are expanded in the sidebar.
     issues_open: bool,
     external: Vec<queries::ExternalRow>,
     external_search: String,
@@ -58,10 +58,10 @@ pub struct App {
     history: Vec<i64>,
     message: String,
     last_refresh: Instant,
-    /// Silme onayı bekleyen proje.
+    /// Project awaiting delete confirmation.
     confirm_delete: Option<i64>,
     starting: bool,
-    /// Kontrol kapatıldıysa bu dosya vardır.
+    /// This file exists when the update check is turned off.
     update_off: PathBuf,
     update_check: Option<std::sync::mpsc::Receiver<String>>,
     new_version: Option<String>,
@@ -111,14 +111,14 @@ impl App {
         }
     }
 
-    /// Kullanıcı kapatmadıysa yeni sürümü arka planda kontrol eder.
+    /// Checks for a new version in the background unless the user turned it off.
     pub fn check_updates(&mut self, ctx: &egui::Context) {
         if !self.update_off.exists() {
             self.update_check = Some(update::check(ctx.clone()));
         }
     }
 
-    /// Kenar çubuğunun altı: sürüm, kontrol ayarı ve yeni sürüm bildirimi.
+    /// Bottom of the sidebar: version, update setting and new version notice.
     fn version_info(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         if let Some(version) = &self.new_version {
@@ -260,7 +260,7 @@ impl App {
             self.worker.send(Request::Projects);
             if self.crawl_id == Some(finished) {
                 self.refresh();
-                // Bir URL inceleniyorsa kullanıcıyı yerinden oynatma.
+                // Do not move the user away while they are inspecting a URL.
                 if self.selected.is_none() && self.view != View::Setup {
                     self.view = View::Dashboard;
                 }
@@ -372,7 +372,7 @@ impl App {
             self.open_crawl(project, crawl);
         }
         if let Some(project) = new_in {
-            // Son taramanın ayarlarıyla doldurmak yerine proje adresini kullan.
+            // Use the project URL rather than the settings of the last crawl.
             self.form = Default::default();
             self.form.settings.start_url = project.start_url;
             self.form.project = Some((project.id, project.name));
@@ -392,7 +392,7 @@ impl App {
         }
     }
 
-    /// Açık taramanın menüsü; bulgular "Issues" altında listelenir.
+    /// Menu of the open crawl; findings are listed under "Issues".
     fn nav(&mut self, ui: &mut egui::Ui) {
         if self.crawl_id.is_none() {
             return;
@@ -434,7 +434,7 @@ impl App {
         .right_text(arrow)
         .min_size(egui::vec2(width, 30.0));
         if ui.add(issues).clicked() {
-            // İlk tık listeyi gösterir; sayfadayken tekrar tıklamak açar/kapatır.
+            // The first click shows the list; clicking again on that page toggles it.
             if self.view == View::Issues || !self.issues_open {
                 self.issues_open = !self.issues_open;
             }
@@ -537,14 +537,14 @@ impl App {
             ui.colored_label(ui.visuals().error_fg_color, format!("Errors {}", s.errors));
             ui.separator();
             if ui.button("Export table to CSV…").clicked()
-                && let Some(path) = save_dialog("analixy-sonuclar.csv")
+                && let Some(path) = save_dialog("analixy-results.csv")
             {
                 self.worker
                     .send(Request::ExportTable(self.results.query.clone(), path));
             }
-            // Kırık link raporu tarama sürerken de o ana kadarki veriyi verir.
+            // The broken link report also works during a crawl, with the data so far.
             if ui.button("Broken link report…").clicked()
-                && let Some(path) = save_dialog("analixy-kirik-linkler.csv")
+                && let Some(path) = save_dialog("analixy-broken-links.csv")
             {
                 self.worker.send(Request::ExportBroken(crawl_id, path));
             }
@@ -612,7 +612,7 @@ impl App {
         }
     }
 
-    /// Bulgudan etkilenen URL'lere geçer.
+    /// Goes to the URLs affected by a finding.
     fn open_rule(&mut self, rule: String) {
         self.results.query.rule = Some(rule);
         self.results.query.filter = queries::Filter::All;
@@ -725,7 +725,7 @@ impl App {
             View::Issues => self.issues_view(ui),
             View::External => {
                 if let Some(id) = external::show(ui, &self.external, &mut self.external_search) {
-                    // Kaynak sayfayı dış linkleri açık olarak göster.
+                    // Show the source page with its outlinks open.
                     if self.results.query.rule.take().is_some() {
                         self.results.reset(&self.worker);
                     }

@@ -1,10 +1,10 @@
-//! Taramadaki tüm dış linkler, hedefe göre toplu.
+//! All external links of the crawl, grouped by target.
 
 use super::theme::{self, MUTED, TEXT};
 use crate::storage::queries::{EXTERNAL_LIMIT, ExternalRow};
 use egui_extras::{Column, TableBuilder};
 
-/// Örnek kaynak sayfa tıklanırsa kimliğini döndürür.
+/// Returns the id of the example source page when it is clicked.
 pub fn show(ui: &mut egui::Ui, rows: &[ExternalRow], search: &mut String) -> Option<i64> {
     let mut clicked = None;
     let needle = search.trim().to_lowercase();

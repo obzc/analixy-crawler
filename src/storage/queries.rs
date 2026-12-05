@@ -1,5 +1,5 @@
-//! Arayüz ve export için okuma sorguları. Tablo ile CSV aynı filtre/sıralama
-//! kurucusunu kullanır.
+//! Read queries for the interface and export. The table and CSV share the same
+//! filter/sort builder.
 
 use crate::audit::site::{Hop, walk_chain};
 use anyhow::Result;
@@ -52,7 +52,7 @@ pub const COLUMNS: &[Column] = &[
     col("Error / block", "error", 280.0),
 ];
 
-/// Hücre metni; ekran ve CSV için tek kaynak.
+/// Cell text; single source for the screen and CSV.
 pub fn cell_text(column: &Column, value: Value) -> String {
     let text = match value {
         Value::Null => String::new(),
@@ -136,9 +136,9 @@ pub struct GridQuery {
     pub crawl_id: i64,
     pub search: String,
     pub filter: Filter,
-    /// Yalnızca bu kuralda bulgusu olan URL'ler.
+    /// Only URLs that have a finding for this rule.
     pub rule: Option<String>,
-    /// `COLUMNS` indeksi; None = keşif sırası.
+    /// Index into `COLUMNS`; None = discovery order.
     pub sort: Option<usize>,
     pub descending: bool,
 }
@@ -187,7 +187,7 @@ impl GridQuery {
     }
 }
 
-/// Sayfanın son satırından sonrasını istemek için anahtar.
+/// Key for requesting the rows after a page's last row.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cursor {
     pub value: Value,
@@ -232,8 +232,8 @@ pub fn count(conn: &Connection, query: &GridQuery) -> Result<usize> {
     )?)
 }
 
-/// `after` verilirse anahtar tabanlı, yoksa `offset` ile (yalnızca kimlikler
-/// atlanır, geniş satırlar sonra okunur).
+/// Keyset based when `after` is given, otherwise by `offset` (only ids are
+/// skipped; the wide rows are read afterwards).
 pub fn page(
     conn: &Connection,
     query: &GridQuery,
@@ -272,7 +272,7 @@ pub fn page(
     Ok(rows)
 }
 
-/// Filtrelenmiş tüm satırlar, ekrandaki sırayla (export için, akış halinde).
+/// All filtered rows in on-screen order (for export, streamed).
 pub fn for_each_row(
     conn: &Connection,
     query: &GridQuery,
@@ -306,7 +306,7 @@ pub struct ProjectRow {
 pub struct CrawlRow {
     pub id: i64,
     pub project_id: i64,
-    /// Yerel saatle biçimlenmiş.
+    /// Formatted in local time.
     pub created: String,
     pub status: String,
 }
@@ -414,20 +414,20 @@ pub fn issues(conn: &Connection, crawl_id: i64) -> Result<Vec<IssueRow>> {
     Ok(rows)
 }
 
-/// Panodaki sağlık özeti.
+/// Health summary shown on the dashboard.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Health {
-    /// Yanıtı alınan veya bağlantı hatası veren URL sayısı.
+    /// Number of URLs that returned a response or a connection error.
     pub checked: usize,
-    /// Önceliğe göre etkilenen URL sayıları.
+    /// Number of affected URLs per severity.
     pub errors: usize,
     pub warnings: usize,
     pub notices: usize,
 }
 
 impl Health {
-    /// Hata düzeyinde bulgusu olmayan URL'lerin yüzdesi (aşağı yuvarlanır;
-    /// tek hata varken 100 görünmez).
+    /// Percentage of URLs without error-level findings (rounded down,
+    /// so a single error never shows as 100).
     pub fn score(&self) -> Option<u32> {
         (self.checked > 0).then(|| {
             let healthy = self.checked.saturating_sub(self.errors);
@@ -469,12 +469,12 @@ pub struct ExternalRow {
     pub links: usize,
     pub pages: usize,
     pub anchor: String,
-    /// Örnek kaynak sayfa.
+    /// Example source page.
     pub source_id: i64,
     pub source: String,
 }
 
-/// Başka alan adlarındaki hedefler, en çok sayfadan link alan önce.
+/// Targets on other domains, most linked-to first.
 pub fn external_links(conn: &Connection, crawl_id: i64) -> Result<Vec<ExternalRow>> {
     let rows = conn
         .prepare_cached(
@@ -499,7 +499,7 @@ pub fn external_links(conn: &Connection, crawl_id: i64) -> Result<Vec<ExternalRo
                 source: r.get(6)?,
             })
         })?
-        // Sınır, aynı alan adı elendikten sonra uygulanır.
+        // The limit is applied after same-domain targets are removed.
         .filter(|row| {
             row.as_ref().map_or(true, |r| {
                 !crate::crawler::urls::same_site(&r.source, &r.url)
@@ -512,7 +512,7 @@ pub fn external_links(conn: &Connection, crawl_id: i64) -> Result<Vec<ExternalRo
 
 #[derive(Clone, Debug)]
 pub struct LinkRow {
-    /// Diğer uçtaki taranmış URL (varsa).
+    /// The crawled URL at the other end, if any.
     pub url_id: Option<i64>,
     pub url: String,
     pub kind: String,
@@ -521,7 +521,7 @@ pub struct LinkRow {
     pub position: String,
     pub status: i64,
     pub internal: bool,
-    /// Kapsam dışı olsa da aynı ana alan adında (ör. alt alan adı).
+    /// Same domain even though out of scope (e.g. a subdomain).
     pub same_site: bool,
 }
 
@@ -538,7 +538,7 @@ pub struct FindingRow {
 pub struct Detail {
     pub id: i64,
     pub url: String,
-    /// (alan, değer)
+    /// (field, value)
     pub fields: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
     pub inlinks: Vec<LinkRow>,
@@ -590,7 +590,7 @@ pub fn detail(conn: &Connection, url_id: i64) -> Result<Option<Detail>> {
     {
         detail.fields.push(("Discovered from".into(), from));
     }
-    // Çoklu değerlerin tamamı.
+    // All values of multi-valued fields.
     let facts: Option<[String; 5]> = conn
         .query_row(
             "SELECT titles, descriptions, h1, h2, canonicals FROM page_facts WHERE url_id = ?1",
@@ -658,7 +658,7 @@ pub fn detail(conn: &Connection, url_id: i64) -> Result<Option<Detail>> {
         l.same_site = l.internal || crate::crawler::urls::same_site(&detail.url, &l.url);
     }
 
-    // Zincir canlı taramada da gösterilebilsin diye 1. adımlardan yürünür.
+    // Walk from step 1 so the chain can also be shown during a live crawl.
     let mut hops = HashMap::new();
     let mut next = norm.clone();
     let mut stmt = conn.prepare(

@@ -1,11 +1,11 @@
-//! Sitemap, sitemap index ve .xml.gz ayrıştırma.
+//! Parsing of sitemaps, sitemap indexes and .xml.gz files.
 
 use flate2::read::GzDecoder;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use std::io::Read;
 
-/// Protokol sınırı 50 MB'dır.
+/// The protocol limit is 50 MB.
 pub const MAX_SITEMAP_BYTES: usize = 50 * 1024 * 1024;
 
 #[derive(Debug, Default)]
@@ -33,7 +33,7 @@ pub fn parse(bytes: &[u8]) -> Result<Sitemap, String> {
     let text = String::from_utf8_lossy(bytes);
     let mut reader = Reader::from_str(text.trim_start_matches('\u{feff}'));
     let mut out = Sitemap::default();
-    // Yalnızca <url><loc> ve <sitemap><loc>; image:loc gibi uzantılar atlanır.
+    // Only <url><loc> and <sitemap><loc>; extensions such as image:loc are skipped.
     let mut stack: Vec<Vec<u8>> = Vec::new();
     let mut loc = String::new();
     let mut root_seen = false;

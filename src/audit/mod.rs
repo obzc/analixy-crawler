@@ -1,4 +1,4 @@
-//! HTML çıkarımı, sayfa kuralları ve tarama sonu analizleri.
+//! HTML extraction, page rules and end-of-crawl analyses.
 
 pub mod extract;
 pub mod rules;

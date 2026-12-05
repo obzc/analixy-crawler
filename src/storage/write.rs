@@ -1,11 +1,11 @@
-//! Kuyruk ve sonuç yazımı. Bir URL'nin sonucu ve keşifleri aynı işlemde yazılır.
+//! Queue and result writes. A URL's result and its discoveries share one transaction.
 
 use crate::audit::PageFacts;
 use crate::audit::rules::{Finding, severity};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
-/// Başlangıçtan linkle ulaşıldığı bilinmeyen adreslerin kuyruk önceliği.
+/// Queue priority of URLs not known to be reachable by links from the start.
 const UNREACHED_PRIORITY: i64 = 1_000_000;
 
 #[derive(Clone, Debug)]
@@ -50,7 +50,7 @@ pub struct RedirectRow {
 
 #[derive(Debug, Default)]
 pub struct Outcome {
-    /// "done", "blocked" veya "error".
+    /// "done", "blocked" or "error".
     pub state: &'static str,
     pub error: String,
     pub response: Option<ResponseRow>,
@@ -60,7 +60,7 @@ pub struct Outcome {
     pub redirect: Option<RedirectRow>,
     pub findings: Vec<Finding>,
     pub discovered: Vec<NewUrl>,
-    /// `facts.links` ile aynı sırada: hedef kapsam içinde mi?
+    /// Same order as `facts.links`: is the target in scope?
     pub internal_links: Vec<bool>,
 }
 
@@ -82,7 +82,7 @@ fn priority(depth: i64) -> i64 {
     if depth < 0 { UNREACHED_PRIORITY } else { depth }
 }
 
-/// Normalize adres başına tek kayıt. Daha kısa yoldan bulunursa derinlik güncellenir.
+/// One record per normalized URL. Depth is updated if a shorter path is found.
 pub fn add_url(conn: &Connection, crawl_id: i64, new: &NewUrl, limits: &mut Limits) -> Result<()> {
     let existing: Option<(i64, i64)> = conn
         .prepare_cached("SELECT id, depth FROM crawl_urls WHERE crawl_id = ?1 AND norm = ?2")?
@@ -139,7 +139,7 @@ pub fn add_url(conn: &Connection, crawl_id: i64, new: &NewUrl, limits: &mut Limi
     Ok(())
 }
 
-/// Sıradaki bekleyen adresi `in_progress` yapar.
+/// Marks the next pending URL as `in_progress`.
 pub fn claim(conn: &Connection, crawl_id: i64) -> Result<Option<Job>> {
     let job = conn
         .prepare_cached(
@@ -181,7 +181,7 @@ pub fn requeue_in_progress(conn: &Connection, crawl_id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Tekrar çağrılsa da sonuç çoğalmaz: URL'nin eski kayıtları silinip yeniden yazılır.
+/// Repeated calls do not duplicate results: the URL's old records are replaced.
 pub fn save_outcome(
     conn: &Connection,
     crawl_id: i64,

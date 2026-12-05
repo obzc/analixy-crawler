@@ -1,4 +1,4 @@
-//! Kural kataloğu, indexlenebilirlik ve sayfa düzeyi kurallar.
+//! Rule catalogue, indexability and page-level rules.
 
 use super::PageFacts;
 use crate::model::Thresholds;
@@ -7,7 +7,7 @@ pub const ERROR: i64 = 3;
 pub const WARNING: i64 = 2;
 pub const INFO: i64 = 1;
 
-/// (kimlik, öncelik, başlık)
+/// (id, severity, title)
 pub const RULES: &[(&str, i64, &str)] = &[
     ("http_4xx", ERROR, "Client error (4xx)"),
     ("http_5xx", ERROR, "Server error (5xx)"),
@@ -91,8 +91,8 @@ impl Finding {
     }
 }
 
-/// `noindex`/`none` yönergesi. `botadı:` önekli X-Robots-Tag değerleri
-/// yalnızca o bota ait olduğundan sayılmaz.
+/// The `noindex`/`none` directive. X-Robots-Tag values prefixed with `botname:`
+/// belong only to that bot, so they are not counted.
 pub fn has_noindex(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
     if let Some((prefix, _)) = value.split_once(':')
@@ -107,7 +107,7 @@ pub fn has_noindex(value: &str) -> bool {
         .any(|d| matches!(d.trim(), "noindex" | "none"))
 }
 
-/// Taranan yanıta dayalı değerlendirme; Google'ın indeks durumu değildir.
+/// Based on the crawled response; this is not Google's actual index status.
 pub fn indexability(
     status: u16,
     page_url: &str,

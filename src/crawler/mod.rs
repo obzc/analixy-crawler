@@ -1,5 +1,5 @@
-//! Tarama motoru: keşif, kalıcı kuyruk, HTTP, kapsam, robots.txt ve hız kontrolü.
-//! Arayüzden bağımsızdır; `run` eşzamanlıdır ve CLI'dan da çağrılabilir.
+//! Crawl engine: discovery, persistent queue, HTTP, scope, robots.txt and rate control.
+//! Independent of the interface; `run` is synchronous and can be called from a CLI.
 
 pub mod http;
 pub mod limiter;
@@ -63,8 +63,8 @@ impl CrawlHandle {
     }
 }
 
-/// Taramayı ayrı iş parçacığında başlatır veya kaldığı yerden sürdürür.
-/// Hata olursa tarama `failed` işaretlenir ve neden nota yazılır.
+/// Starts the crawl on its own thread, or resumes it where it stopped.
+/// On error the crawl is marked `failed` and the reason is added to its note.
 pub fn spawn(db: PathBuf, crawl_id: i64) -> CrawlHandle {
     let control = Arc::new(Control::default());
     let thread_control = control.clone();
@@ -113,7 +113,7 @@ impl Shared {
             .clone()
     }
 
-    /// RFC 9309: 4xx → kısıt yok; 5xx veya ağ hatası → tümü engelli.
+    /// RFC 9309: 4xx → no restrictions; 5xx or network error → everything blocked.
     async fn load_robots(&self, origin: &str) -> Robots {
         let Some(url) = urls::parse(&format!("{origin}/robots.txt")) else {
             return Robots::default();
@@ -130,7 +130,7 @@ impl Shared {
         }
     }
 
-    /// robots.txt ve sitemap dosyaları için en fazla 5 yönlendirme izler.
+    /// Follows at most 5 redirects for robots.txt and sitemap files.
     async fn get_following(&self, mut url: Url, max_bytes: usize) -> Result<Fetched, String> {
         for _ in 0..=5 {
             let fetched = self.http.get(&url, max_bytes).await?;
@@ -359,7 +359,7 @@ async fn crawl(db: &Path, crawl_id: i64, control: &Control) -> Result<()> {
         |r| r.get(0),
     )?;
     if !prepared {
-        // Uzun sitemap okuması sırasında iptal edilebilsin.
+        // Allow cancelling while a long sitemap is being read.
         let work = prepare(&mut conn, crawl_id, &shared, &mut limits);
         tokio::select! {
             result = work => result?,
@@ -421,7 +421,7 @@ async fn crawl(db: &Path, crawl_id: i64, control: &Control) -> Result<()> {
         if tasks.is_empty() {
             tokio::time::sleep(Duration::from_millis(50)).await;
         } else {
-            // İlk sonucu bekle, hazır olan diğerlerini de topla.
+            // Wait for the first result, then collect the others that are ready.
             let mut next =
                 tokio::time::timeout(Duration::from_millis(50), tasks.join_next_with_id())
                     .await
@@ -482,7 +482,7 @@ fn flush(
     Ok(())
 }
 
-/// Site modunda link kuyruğu bitince sitemap/liste adreslerini kuyruğa ekler.
+/// In site mode, queues sitemap/list URLs once the link queue is empty.
 fn promote_seeds(
     conn: &mut Connection,
     crawl_id: i64,
@@ -522,7 +522,7 @@ fn promote_seeds(
     Ok(limits.url_count - before)
 }
 
-/// İlk kuyruğu kurar. Yarıda kesilirse tekrar çalıştırmak güvenlidir.
+/// Builds the initial queue. Safe to run again if interrupted.
 async fn prepare(
     conn: &mut Connection,
     crawl_id: i64,
@@ -633,8 +633,8 @@ async fn prepare(
     Ok(())
 }
 
-/// Sitemap index ve alt sitemap'leri okur; bulunan adresleri `seeds`e yazar.
-/// `report` false ise (tahmini /sitemap.xml) hatalar nota yazılmaz.
+/// Reads the sitemap index and child sitemaps; writes the URLs found into `seeds`.
+/// If `report` is false (guessed /sitemap.xml), errors are not added to the note.
 async fn read_sitemaps(
     conn: &mut Connection,
     crawl_id: i64,
@@ -669,7 +669,7 @@ async fn read_sitemaps(
             Ok(map) => {
                 queue.extend(map.children);
                 let tx = conn.transaction()?;
-                // Bellek ve veritabanı için URL limitinin üstünde makul bir tavan.
+                // A reasonable ceiling above the URL limit, for memory and the database.
                 let cap = shared.settings.max_urls.saturating_mul(2).max(50_000);
                 for entry in map.urls {
                     if total >= cap {

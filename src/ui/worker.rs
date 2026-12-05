@@ -1,4 +1,4 @@
-//! Veritabanı işleri arayüz iş parçacığının dışında yapılır.
+//! Database work runs off the interface thread.
 
 use crate::model::CrawlSettings;
 use crate::storage::{self, queries};
@@ -22,7 +22,7 @@ pub enum Request {
         after: Option<queries::Cursor>,
         limit: usize,
     },
-    /// Durum sayaçları ve sorun listesi.
+    /// Status counters and issue list.
     Overview(i64),
     Detail(i64),
     External(i64),
@@ -67,7 +67,7 @@ pub enum Response {
 pub struct Worker {
     requests: Sender<Request>,
     pub responses: Receiver<Response>,
-    /// Eski sorgulara ait istekler atlanır.
+    /// Requests belonging to old queries are skipped.
     pub generation: Arc<AtomicU64>,
 }
 
@@ -92,7 +92,7 @@ impl Worker {
                 {
                     continue;
                 }
-                // Export uzun sürebilir; okuma kuyruğunu bekletmesin.
+                // Export can take long; it must not block the read queue.
                 if matches!(
                     request,
                     Request::ExportTable(..) | Request::ExportBroken(..)

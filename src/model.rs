@@ -11,12 +11,12 @@ pub enum Mode {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
-    /// Yalnızca başlangıç host'u.
+    /// Start host only.
     #[default]
     Host,
-    /// Host ve alt alan adları.
+    /// Host and its subdomains.
     Subdomains,
-    /// Host ve başlangıç yolunun dizini.
+    /// Host and the directory of the start path.
     Path,
 }
 
@@ -44,25 +44,25 @@ impl Default for Thresholds {
     }
 }
 
-/// Bir taramanın ayarları; taramayla birlikte kopyası saklanır.
+/// Settings of one crawl; a copy is stored with the crawl.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CrawlSettings {
     pub mode: Mode,
-    /// Site modunda başlangıç adresi, sitemap modunda sitemap adresi.
+    /// Start URL in site mode, sitemap URL in sitemap mode.
     pub start_url: String,
-    /// Liste modunda kontrol edilecek, site modunda ek kaynak sayılan adresler.
+    /// URLs to check in list mode; extra sources in site mode.
     pub url_list: Vec<String>,
     pub scope: Scope,
-    /// Liste/sitemap modunda sayfa içi bağlantıları takip et.
+    /// Follow links on pages in list/sitemap mode.
     pub follow_links: bool,
-    /// Site modunda robots.txt ve /sitemap.xml üzerinden sitemap oku.
+    /// In site mode, read sitemaps via robots.txt and /sitemap.xml.
     pub use_sitemaps: bool,
     pub check_external_images: bool,
     pub max_urls: usize,
     pub max_depth: usize,
     pub concurrency: usize,
-    /// Host başına saniyedeki istek sayısı; 0 = sınırsız.
+    /// Requests per second per host; 0 = unlimited.
     pub requests_per_second: f64,
     pub timeout_secs: u64,
     pub max_retries: u32,

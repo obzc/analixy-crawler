@@ -11,7 +11,7 @@ fn main() -> Result<()> {
     let dir = storage::data_dir()?;
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("Could not create data directory: {}", dir.display()))?;
-    // Tek örnek: yarım taramaları geri almak başka bir örneği bozmasın.
+    // Single instance: recovering unfinished crawls must not break another instance.
     let lock = File::create(dir.join("app.lock"))?;
     lock.try_lock()
         .context("Analixy Crawler is already running")?;
