@@ -1,6 +1,7 @@
 //! Read queries for the interface and export. The table and CSV share the same
 //! filter/sort builder.
 
+use super::ignore::VISIBLE;
 use crate::audit::site::{Hop, walk_chain};
 use anyhow::Result;
 use rusqlite::types::Value;
@@ -169,9 +170,10 @@ impl GridQuery {
             args.push(pattern);
         }
         if let Some(rule) = &self.rule {
-            sql.push_str(
-                " AND url_id IN (SELECT url_id FROM findings WHERE crawl_id = ? AND rule = ?)",
-            );
+            sql.push_str(&format!(
+                " AND url_id IN (SELECT f.url_id FROM findings f
+                   WHERE f.crawl_id = ? AND f.rule = ? AND {VISIBLE})"
+            ));
             args.push(Value::Integer(self.crawl_id));
             args.push(Value::Text(rule.clone()));
         }
@@ -400,8 +402,10 @@ pub struct IssueRow {
 pub fn issues(conn: &Connection, crawl_id: i64) -> Result<Vec<IssueRow>> {
     let rows = conn
         .prepare_cached(
-            "SELECT rule, MAX(severity), COUNT(DISTINCT url_id) FROM findings
-             WHERE crawl_id = ?1 GROUP BY rule ORDER BY 2 DESC, 3 DESC, rule",
+            &format!(
+                "SELECT f.rule, MAX(f.severity), COUNT(DISTINCT f.url_id) FROM findings f
+                 WHERE f.crawl_id = ?1 AND {VISIBLE} GROUP BY f.rule ORDER BY 2 DESC, 3 DESC, f.rule"
+            ),
         )?
         .query_map([crawl_id], |r| {
             Ok(IssueRow {
@@ -412,6 +416,42 @@ pub fn issues(conn: &Connection, crawl_id: i64) -> Result<Vec<IssueRow>> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TopPage {
+    pub url_id: i64,
+    pub url: String,
+    pub findings: usize,
+    pub errors: usize,
+}
+
+/// Pages with the most visible findings: error count first, then total, then URL.
+pub fn top_pages(conn: &Connection, crawl_id: i64, limit: usize) -> Result<Vec<TopPage>> {
+    let pages = conn
+        .prepare(&format!(
+            "SELECT f.url_id, u.url, COUNT(*), SUM(f.severity = 3) FROM findings f
+             JOIN crawl_urls u ON u.id = f.url_id
+             WHERE f.crawl_id = ?1 AND {VISIBLE}
+             GROUP BY f.url_id ORDER BY 4 DESC, 3 DESC, u.url LIMIT ?2"
+        ))?
+        .query_map(params![crawl_id, limit as i64], |r| {
+            Ok(TopPage {
+                url_id: r.get(0)?,
+                url: r.get(1)?,
+                findings: r.get::<_, i64>(2)? as usize,
+                errors: r.get::<_, i64>(3)? as usize,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(pages)
+}
+
+/// The finding types to fix first: highest severity, then most affected URLs.
+pub fn fix_first(conn: &Connection, crawl_id: i64, limit: usize) -> Result<Vec<IssueRow>> {
+    let mut all = issues(conn, crawl_id)?;
+    all.truncate(limit);
+    Ok(all)
 }
 
 /// Health summary shown on the dashboard.
@@ -443,10 +483,12 @@ pub fn health(conn: &Connection, crawl_id: i64) -> Result<Health> {
         |r| r.get(0),
     )?;
     let health = conn.query_row(
-        "SELECT COUNT(DISTINCT CASE WHEN severity = 3 THEN url_id END),
-                COUNT(DISTINCT CASE WHEN severity = 2 THEN url_id END),
-                COUNT(DISTINCT CASE WHEN severity = 1 THEN url_id END)
-         FROM findings WHERE crawl_id = ?1",
+        &format!(
+            "SELECT COUNT(DISTINCT CASE WHEN f.severity = 3 THEN f.url_id END),
+                    COUNT(DISTINCT CASE WHEN f.severity = 2 THEN f.url_id END),
+                    COUNT(DISTINCT CASE WHEN f.severity = 1 THEN f.url_id END)
+             FROM findings f WHERE f.crawl_id = ?1 AND {VISIBLE}"
+        ),
         [crawl_id],
         |r| {
             Ok(Health {
@@ -458,6 +500,75 @@ pub fn health(conn: &Connection, crawl_id: i64) -> Result<Health> {
         },
     )?;
     Ok(health)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SitemapRow {
+    pub url: String,
+    /// `crawled`, `redirect`, `client_error`, `server_error`, `not_indexable`, `blocked`,
+    /// `error` (connection problem) or `not_crawled`.
+    pub state: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SitemapView {
+    /// `found`, `missing`, `unreachable`, or empty when robots.txt was not fetched.
+    pub robots_state: String,
+    pub robots_txt: String,
+    pub rows: Vec<SitemapRow>,
+    /// Indexable pages that returned 200 but are not listed in any sitemap.
+    pub missing_from_sitemap: usize,
+}
+
+pub fn sitemap_view(conn: &Connection, crawl_id: i64) -> Result<SitemapView> {
+    let (robots_state, robots_txt) = conn.query_row(
+        "SELECT robots_state, robots_txt FROM crawls WHERE id = ?1",
+        [crawl_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let rows = conn
+        .prepare(
+            "SELECT s.url, g.state, g.status, g.indexable FROM seeds s
+             LEFT JOIN url_grid g ON g.crawl_id = s.crawl_id AND g.normalized = s.norm
+             WHERE s.crawl_id = ?1 AND s.origin = 'sitemap' ORDER BY s.rowid",
+        )?
+        .query_map([crawl_id], |r| {
+            let state: Option<String> = r.get(1)?;
+            let status: Option<i64> = r.get(2)?;
+            let indexable: Option<String> = r.get(3)?;
+            Ok(SitemapRow {
+                url: r.get(0)?,
+                state: sitemap_state(state.as_deref(), status.unwrap_or(0), indexable.as_deref()),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let missing: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM url_grid WHERE crawl_id = ?1 AND kind = 'page'
+         AND indexable = 'Yes' AND status BETWEEN 200 AND 299
+         AND normalized NOT IN (SELECT norm FROM seeds WHERE crawl_id = ?1 AND origin = 'sitemap')",
+        [crawl_id],
+        |r| r.get(0),
+    )?;
+    Ok(SitemapView {
+        robots_state,
+        robots_txt,
+        rows,
+        missing_from_sitemap: missing as usize,
+    })
+}
+
+fn sitemap_state(state: Option<&str>, status: i64, indexable: Option<&str>) -> String {
+    match (state, status) {
+        (None, _) | (Some("pending" | "in_progress"), _) => "not_crawled",
+        (Some("blocked"), _) => "blocked",
+        (_, 300..=399) => "redirect",
+        (_, 400..=499) => "client_error",
+        (_, 500..) => "server_error",
+        (Some("error"), _) => "error",
+        _ if indexable == Some("No") => "not_indexable",
+        _ => "crawled",
+    }
+    .to_owned()
 }
 
 pub const EXTERNAL_LIMIT: usize = 5000;
@@ -690,11 +801,11 @@ pub fn detail(conn: &Connection, url_id: i64) -> Result<Option<Detail>> {
         .collect();
 
     detail.findings = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT f.rule, f.severity, f.evidence, f.target, t.url_id FROM findings f
              LEFT JOIN url_grid t ON t.crawl_id = f.crawl_id AND t.normalized = f.target
-             WHERE f.url_id = ?1 ORDER BY f.severity DESC, f.id LIMIT 500",
-        )?
+             WHERE f.url_id = ?1 AND {VISIBLE} ORDER BY f.severity DESC, f.id LIMIT 500"
+        ))?
         .query_map([url_id], |r| {
             Ok(FindingRow {
                 rule: r.get(0)?,

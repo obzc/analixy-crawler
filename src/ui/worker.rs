@@ -1,6 +1,8 @@
 //! Database work runs off the interface thread.
 
 use crate::model::CrawlSettings;
+use crate::storage::compare::{self, Comparison};
+use crate::storage::ignore::{self, IgnoreRule};
 use crate::storage::{self, queries};
 use anyhow::Result;
 use std::path::PathBuf;
@@ -34,6 +36,23 @@ pub enum Request {
     DeleteProject(i64),
     ExportTable(queries::GridQuery, PathBuf),
     ExportBroken(i64, PathBuf),
+    ExportReport(i64, crate::export::ReportOptions, PathBuf),
+    AddIgnore {
+        project_id: i64,
+        rule: String,
+        url_pattern: String,
+        target_pattern: String,
+    },
+    DeleteIgnore {
+        project_id: i64,
+        rule_id: i64,
+    },
+    ListIgnore(i64),
+    Sitemap(i64),
+    Compare {
+        baseline: i64,
+        current: i64,
+    },
 }
 
 pub enum Response {
@@ -53,6 +72,8 @@ pub enum Response {
         summary: queries::CrawlSummary,
         issues: Vec<queries::IssueRow>,
         health: queries::Health,
+        top_pages: Vec<queries::TopPage>,
+        fix_first: Vec<queries::IssueRow>,
     },
     Detail(i64, Option<Box<queries::Detail>>),
     External(i64, Vec<queries::ExternalRow>),
@@ -60,6 +81,10 @@ pub enum Response {
         project_id: i64,
         crawl_id: i64,
     },
+    /// The ignore rules of a project, after a list, add or delete.
+    Ignore(i64, Vec<IgnoreRule>),
+    Compare(Box<Comparison>),
+    Sitemap(i64, Box<queries::SitemapView>),
     Message(String),
     Error(String),
 }
@@ -95,7 +120,9 @@ impl Worker {
                 // Export can take long; it must not block the read queue.
                 if matches!(
                     request,
-                    Request::ExportTable(..) | Request::ExportBroken(..)
+                    Request::ExportTable(..)
+                        | Request::ExportBroken(..)
+                        | Request::ExportReport(..)
                 ) {
                     let (db, outbox, ctx) = (db.clone(), outbox.clone(), ctx.clone());
                     std::thread::spawn(move || {
@@ -147,12 +174,17 @@ fn handle(conn: &mut rusqlite::Connection, request: Request) -> Result<Response>
             index,
             rows: queries::page(conn, &query, after.as_ref(), index * limit, limit)?,
         },
-        Request::Overview(crawl_id) => Response::Overview {
-            crawl_id,
-            summary: queries::summary(conn, crawl_id)?,
-            issues: queries::issues(conn, crawl_id)?,
-            health: queries::health(conn, crawl_id)?,
-        },
+        Request::Overview(crawl_id) => {
+            let issues = queries::issues(conn, crawl_id)?;
+            Response::Overview {
+                crawl_id,
+                summary: queries::summary(conn, crawl_id)?,
+                fix_first: issues.iter().take(3).cloned().collect(),
+                issues,
+                health: queries::health(conn, crawl_id)?,
+                top_pages: queries::top_pages(conn, crawl_id, 5)?,
+            }
+        }
         Request::Detail(id) => Response::Detail(id, queries::detail(conn, id)?.map(Box::new)),
         Request::External(id) => Response::External(id, queries::external_links(conn, id)?),
         Request::CreateCrawl {
@@ -179,6 +211,36 @@ fn handle(conn: &mut rusqlite::Connection, request: Request) -> Result<Response>
         Request::ExportTable(query, path) => {
             let n = crate::export::table_csv(conn, &query, &path)?;
             Response::Message(format!("{n} rows written: {}", path.display()))
+        }
+        Request::AddIgnore {
+            project_id,
+            rule,
+            url_pattern,
+            target_pattern,
+        } => {
+            ignore::add(conn, project_id, &rule, &url_pattern, &target_pattern)?;
+            Response::Ignore(project_id, ignore::list(conn, project_id)?)
+        }
+        Request::DeleteIgnore {
+            project_id,
+            rule_id,
+        } => {
+            ignore::delete(conn, project_id, rule_id)?;
+            Response::Ignore(project_id, ignore::list(conn, project_id)?)
+        }
+        Request::Compare { baseline, current } => {
+            Response::Compare(Box::new(compare::compare(conn, baseline, current)?))
+        }
+        Request::Sitemap(id) => Response::Sitemap(id, Box::new(queries::sitemap_view(conn, id)?)),
+        Request::ListIgnore(project_id) => {
+            Response::Ignore(project_id, ignore::list(conn, project_id)?)
+        }
+        Request::ExportReport(crawl_id, options, path) => {
+            let n = crate::export::markdown_report(conn, crawl_id, &options, &path)?;
+            Response::Message(format!(
+                "Report with {n} findings written: {}",
+                path.display()
+            ))
         }
         Request::ExportBroken(crawl_id, path) => {
             let n = crate::export::broken_links_csv(conn, crawl_id, &path)?;

@@ -27,6 +27,11 @@ impl Site {
 
 /// If `port` is 0 a free port is chosen. `delay` applies only to /p/ pages.
 pub fn start(port: u16, delay: Duration) -> Site {
+    start_with(port, delay, None)
+}
+
+/// Like `start`; `robots` replaces the /robots.txt response with an empty one of that status.
+pub fn start_with(port: u16, delay: Duration, robots: Option<u16>) -> Site {
     let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
     let hits: Arc<Mutex<HashMap<String, usize>>> = Default::default();
@@ -34,7 +39,7 @@ pub fn start(port: u16, delay: Duration) -> Site {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (hits, base) = (shared_hits.clone(), shared_base.clone());
-            std::thread::spawn(move || serve(stream, &base, &hits, delay));
+            std::thread::spawn(move || serve(stream, &base, &hits, delay, robots));
         }
     });
     Site { base, hits }
@@ -130,6 +135,21 @@ fn route(path: &str, base: &str, hit: usize) -> Reply {
             vec![("Content-Type", "image/png".into())],
             vec![0x89; 64],
         ),
+        // hreflang cluster: A lists A, B and C; B lists only itself; C does not exist.
+        "/i18n/a" => html(page(
+            "Alt A",
+            &format!(
+                "<link rel=alternate hreflang=en href='{base}/i18n/a'>\
+                 <link rel=alternate hreflang=tr href='{base}/i18n/b'>\
+                 <link rel=alternate hreflang=de href='{base}/i18n/c'>"
+            ),
+            "",
+        )),
+        "/i18n/b" => html(page(
+            "Alt B",
+            &format!("<link rel=alternate hreflang=tr href='{base}/i18n/b'>"),
+            "",
+        )),
         "/sitemap.xml" => xml(format!(
             "<sitemapindex><sitemap><loc>{base}/sm1.xml.gz</loc></sitemap>\
              <sitemap><loc>{base}/sm2.xml</loc></sitemap></sitemapindex>"
@@ -169,6 +189,7 @@ fn serve(
     base: &str,
     hits: &Mutex<HashMap<String, usize>>,
     delay: Duration,
+    robots: Option<u16>,
 ) -> Option<()> {
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut stream = stream;
@@ -190,7 +211,10 @@ fn serve(
     if path.starts_with("/p/") {
         std::thread::sleep(delay);
     }
-    let (status, headers, body) = route(&path, base, hit);
+    let (status, headers, body) = match (path.as_str(), robots) {
+        ("/robots.txt", Some(code)) => (code, vec![("Content-Type", "text/plain".into())], vec![]),
+        _ => route(&path, base, hit),
+    };
     let mut out = format!(
         "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()

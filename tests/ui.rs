@@ -126,6 +126,7 @@ fn crawl_from_form_then_navigate_broken_link() {
     step_until(&mut h, "final dashboard", |h| {
         has(h, "active of") && !has(h, "provisional")
     });
+    assert!(has(&h, "Fix first") && has(&h, "Most affected pages"));
     shot(&mut h, "02b-dashboard");
     click(&mut h, "URL explorer");
     click(&mut h, "All");
@@ -146,6 +147,10 @@ fn crawl_from_form_then_navigate_broken_link() {
     click(&mut h, "External links");
     step_until(&mut h, "external links", |h| has(h, "targets"));
     shot(&mut h, "04b-external-links");
+    click(&mut h, "Sitemap & robots");
+    step_until(&mut h, "sitemap view", |h| has(h, "Disallow: /private"));
+    assert!(has(&h, "Not indexable") && has(&h, "indexable pages are not in the sitemap"));
+    shot(&mut h, "04c-sitemap");
     click(&mut h, "Issues (");
 
     // Finding → affected URL → broken target → source page.
@@ -160,7 +165,7 @@ fn crawl_from_form_then_navigate_broken_link() {
     click_first(&mut h, &site.url("/b"));
     step_until(&mut h, "finding evidence", |h| has(h, "Missing again"));
     shot(&mut h, "05-finding");
-    click(&mut h, "Open target URL");
+    click(&mut h, "Inspect");
     step_until(&mut h, "target", |h| has(h, "Inlinks (2)"));
     click(&mut h, "Inlinks (2)");
     step_until(&mut h, "sources", |h| has(h, "Missing page"));
@@ -172,4 +177,68 @@ fn crawl_from_form_then_navigate_broken_link() {
     // The tab is kept; confirm the return to /b through the findings tab.
     click(&mut h, "Findings (");
     step_until(&mut h, "back", |h| has(h, "Missing again"));
+
+    // Ignore the finding from its card: it disappears, and the rule can be removed again.
+    click(&mut h, "Ignore…");
+    step_until(&mut h, "ignore dialog", |h| has(h, "Add ignore rule"));
+    click(&mut h, "Add ignore rule");
+    step_until(&mut h, "finding ignored", |h| !has(h, "Missing again"));
+    click(&mut h, "Dashboard");
+    step_until(&mut h, "rule list", |h| has(h, "Ignore rules"));
+    // The list sits below the category cards; bring it into view before clicking.
+    h.query_all_by_label_contains("Remove")
+        .next()
+        .unwrap()
+        .scroll_to_me();
+    h.step();
+    h.step();
+    click(&mut h, "Remove");
+    step_until(&mut h, "rule removed", |h| !has(h, "Ignore rules"));
+}
+
+#[test]
+fn compare_screen_lists_changes() {
+    use analixy_crawler::crawler::{self, Control};
+    use analixy_crawler::model::{CrawlSettings, Mode};
+    use analixy_crawler::storage;
+    let site = common::start(0, Duration::ZERO);
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("compare.sqlite3");
+    let conn = storage::open(&db).unwrap();
+    let settings = CrawlSettings {
+        mode: Mode::Site,
+        start_url: site.base.clone(),
+        requests_per_second: 0.0,
+        timeout_secs: 5,
+        max_depth: 100,
+        max_retries: 1,
+        ..Default::default()
+    };
+    let project = storage::create_project(&conn, "cmp", &site.base).unwrap();
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let id = storage::create_crawl(&conn, project, &settings).unwrap();
+        crawler::run(&db, id, &Control::default()).unwrap();
+        ids.push(id);
+    }
+    // The second crawl "fixed" the broken image.
+    conn.execute(
+        "DELETE FROM findings WHERE crawl_id = ?1 AND rule = 'broken_image'",
+        [ids[1]],
+    )
+    .unwrap();
+    drop(conn);
+
+    let mut h: Ui = Harness::builder()
+        .with_size(egui::vec2(1320.0, 840.0))
+        .wgpu()
+        .build_eframe(|cc| App::new(&cc.egui_ctx, db.clone()));
+    // The newest crawl is listed first in the sidebar.
+    step_until(&mut h, "projects", |h| has(h, "Completed"));
+    click(&mut h, "Completed");
+    step_until(&mut h, "dashboard", |h| has(h, "Health score"));
+    click(&mut h, "Compare with previous crawl");
+    step_until(&mut h, "comparison", |h| has(h, "Compared with crawl from"));
+    assert!(has(&h, "Resolved"));
+    assert!(has(&h, "Broken image"));
 }

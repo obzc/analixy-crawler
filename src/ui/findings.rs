@@ -109,7 +109,7 @@ fn parse(text: &str) -> Evidence<'_> {
 }
 
 /// Short suggestion for a fix.
-fn hint(rule: &str) -> &'static str {
+pub(crate) fn hint(rule: &str) -> &'static str {
     match rule {
         "http_4xx" => "Restore the page, or remove or redirect the links that point to it.",
         "http_5xx" => "Check the server logs; the page fails on the server side.",
@@ -153,12 +153,40 @@ fn hint(rule: &str) -> &'static str {
         "sitemap_noindex" => "Remove the URL from the sitemap or drop noindex.",
         "sitemap_canonical_other" => "List the canonical URL in the sitemap.",
         "orphan_candidate" => "Link to this page from somewhere on the site.",
+        "hreflang_invalid_code" => {
+            "Use a language code such as en or en-US (ISO 639-1, optional ISO 3166-1 region), or x-default."
+        }
+        "hreflang_self_missing" => "List the page itself among its hreflang alternates.",
+        "hreflang_return_missing" => {
+            "Make the alternate page link back to this page with its own hreflang tag."
+        }
+        "hreflang_target_not_ok" => "Point hreflang at the final, indexable URL that returns 200.",
+        "og_title_missing" => "Add an og:title meta tag for social sharing.",
+        "og_description_missing" => "Add an og:description meta tag for social sharing.",
+        "og_image_missing" => "Add an og:image meta tag so shared links show a picture.",
+        "json_ld_invalid" => "Fix the JSON syntax of the structured data block.",
+        "json_ld_no_type" => "Add an @type to the structured data so it can be understood.",
         _ => "",
     }
 }
 
-/// Returns the target id when "Open target URL" is clicked.
-pub fn card(ui: &mut egui::Ui, finding: &FindingRow, url_id: i64, focused: bool) -> Option<i64> {
+/// What a click on a finding card asks for. "Open in browser" is handled in the card.
+pub enum CardAction {
+    Inspect(i64),
+    Ignore {
+        rule: String,
+        url: String,
+        target: String,
+    },
+}
+
+pub fn card(
+    ui: &mut egui::Ui,
+    finding: &FindingRow,
+    url_id: i64,
+    page_url: &str,
+    focused: bool,
+) -> Option<CardAction> {
     let (level, color) = match finding.severity {
         ERROR => ("Error", ERROR_COLOR),
         WARNING => ("Warning", WARN_COLOR),
@@ -179,15 +207,40 @@ pub fn card(ui: &mut egui::Ui, finding: &FindingRow, url_id: i64, focused: bool)
                     .strong()
                     .color(TEXT),
             );
-            if let Some(id) = finding.target_id
-                && id != url_id
-            {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Open target URL").clicked() {
-                        open = Some(id);
-                    }
-                });
-            }
+            let inspect = finding.target_id.filter(|id| *id != url_id);
+            let browse =
+                finding.target.starts_with("http://") || finding.target.starts_with("https://");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                // Right-to-left: the first button added ends up rightmost.
+                if let Some(id) = inspect
+                    && ui
+                        .button("Inspect")
+                        .on_hover_text("Open the target in this app")
+                        .clicked()
+                {
+                    open = Some(CardAction::Inspect(id));
+                }
+                if browse
+                    && ui
+                        .button("Open in browser")
+                        .on_hover_text(&finding.target)
+                        .clicked()
+                {
+                    ui.ctx()
+                        .open_url(egui::OpenUrl::new_tab(finding.target.clone()));
+                }
+                if ui
+                    .button("Ignore…")
+                    .on_hover_text("Hide findings like this one")
+                    .clicked()
+                {
+                    open = Some(CardAction::Ignore {
+                        rule: finding.rule.clone(),
+                        url: page_url.to_owned(),
+                        target: finding.target.clone(),
+                    });
+                }
+            });
         });
         let hint = hint(&finding.rule);
         if !hint.is_empty() {

@@ -1,5 +1,7 @@
 //! SQLite connection, migrations, project/crawl records.
 
+pub mod compare;
+pub mod ignore;
 pub mod queries;
 pub mod write;
 
@@ -12,6 +14,9 @@ use std::time::Duration;
 const MIGRATIONS: &[&str] = &[
     include_str!("001_init.sql"),
     include_str!("002_english_values.sql"),
+    include_str!("003_ignore_rules.sql"),
+    include_str!("004_sitemap_robots_hreflang.sql"),
+    include_str!("005_ignore_rule_index.sql"),
 ];
 
 pub mod status {

@@ -14,12 +14,25 @@ pub struct Robots {
     /// If robots.txt could not be fetched everything is blocked; the reason is kept here.
     unreachable: Option<String>,
     pub sitemaps: Vec<String>,
+    /// The file as fetched; empty unless the state is `found`.
+    pub text: String,
+    /// `found`, `missing`, `unreachable`, or empty when it was not fetched.
+    pub state: &'static str,
 }
 
 impl Robots {
+    /// No robots.txt (a 4xx answer): nothing is restricted.
+    pub fn missing() -> Self {
+        Self {
+            state: "missing",
+            ..Default::default()
+        }
+    }
+
     pub fn unreachable(reason: impl Into<String>) -> Self {
         Self {
             unreachable: Some(reason.into()),
+            state: "unreachable",
             ..Default::default()
         }
     }
@@ -90,6 +103,8 @@ impl Robots {
             group,
             unreachable: None,
             sitemaps,
+            text: String::new(),
+            state: "",
         }
     }
 

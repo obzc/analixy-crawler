@@ -32,6 +32,29 @@ pub struct PageFacts {
     pub content_hash: String,
     pub links: Vec<LinkFact>,
     pub links_truncated: bool,
+    /// `link[rel=alternate][hreflang]` as `(hreflang as written, href resolved)`.
+    pub alternates: Vec<(String, String)>,
+    /// Lowercased `og:*` properties that have a non-empty content.
+    pub og: Vec<String>,
+    pub json_ld: Vec<JsonLdBlock>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JsonLdBlock {
+    pub valid: bool,
+    pub has_type: bool,
+}
+
+/// An object (or array / `@graph` of them) that declares an `@type`.
+fn json_has_type(value: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            map.contains_key("@type") || map.get("@graph").is_some_and(json_has_type)
+        }
+        Value::Array(items) => items.iter().any(json_has_type),
+        _ => false,
+    }
 }
 
 /// Character encoding: HTTP header, then <meta>, otherwise UTF-8.
@@ -172,6 +195,41 @@ pub fn extract(html: &str, page_url: &Url, max_links: usize) -> PageFacts {
         }
     }
 
+    for link in document.select(&selector("link[rel][hreflang][href]")) {
+        let rel = link.value().attr("rel").unwrap_or_default();
+        if rel
+            .split_whitespace()
+            .any(|r| r.eq_ignore_ascii_case("alternate"))
+            && let Some(url) = urls::resolve(&base, link.value().attr("href").unwrap_or_default())
+        {
+            let lang = link.value().attr("hreflang").unwrap_or_default().trim();
+            facts.alternates.push((lang.to_owned(), url.to_string()));
+        }
+    }
+    for meta in document.select(&selector("meta[property]")) {
+        let property = meta
+            .value()
+            .attr("property")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        let content = collapse(meta.value().attr("content").unwrap_or_default());
+        if property.starts_with("og:") && !content.is_empty() && !facts.og.contains(&property) {
+            facts.og.push(property);
+        }
+    }
+    for script in document.select(&selector("script[type]")) {
+        let kind = script.value().attr("type").unwrap_or_default().trim();
+        if kind.eq_ignore_ascii_case("application/ld+json") {
+            let text: String = script.text().collect();
+            let parsed = serde_json::from_str::<serde_json::Value>(text.trim());
+            facts.json_ld.push(JsonLdBlock {
+                valid: parsed.is_ok(),
+                has_type: parsed.as_ref().is_ok_and(json_has_type),
+            });
+        }
+    }
+
     let image = selector("img");
     for element in document.select(&selector("a[href], area[href], img")) {
         if facts.links.len() >= max_links {
@@ -184,6 +242,8 @@ pub fn extract(html: &str, page_url: &Url, max_links: usize) -> PageFacts {
         let Some(url) = href
             .filter(|h| !h.trim().is_empty())
             .and_then(|h| urls::resolve(&base, h))
+            // Cloudflare's own endpoints (e.g. obfuscated e-mail links) are not site pages.
+            .filter(|u| !u.path().starts_with("/cdn-cgi/"))
         else {
             continue;
         };
@@ -232,6 +292,48 @@ pub fn extract(html: &str, page_url: &Url, max_links: usize) -> PageFacts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extracts_alternates_og_and_json_ld() {
+        let html = r#"<html><head>
+            <link rel="alternate" hreflang="tr" href="/tr">
+            <link rel="ALTERNATE" hreflang=" en-US " href="https://e.com/en">
+            <link rel="alternate" href="/feed.xml" type="application/rss+xml">
+            <link rel="stylesheet" hreflang="de" href="/x.css">
+            <meta property="og:title" content="T"><meta property="OG:Image" content="i.png">
+            <meta property="og:description" content="  ">
+            <meta property="article:author" content="a">
+            <script type="application/ld+json">{"@type":"Article"}</script>
+            <script type="application/ld+json">{broken</script>
+            <script type="application/ld+json">{"name":"no type"}</script>
+            <script>var x = 1;</script></head><body></body></html>"#;
+        let page = Url::parse("https://e.com/x/y").unwrap();
+        let facts = extract(html, &page, 100);
+        assert_eq!(
+            facts.alternates,
+            [
+                ("tr".to_owned(), "https://e.com/tr".to_owned()),
+                ("en-US".to_owned(), "https://e.com/en".to_owned())
+            ]
+        );
+        assert_eq!(facts.og, ["og:title", "og:image"]);
+        let blocks: Vec<_> = facts
+            .json_ld
+            .iter()
+            .map(|b| (b.valid, b.has_type))
+            .collect();
+        assert_eq!(blocks, [(true, true), (false, false), (true, false)]);
+    }
+
+    #[test]
+    fn skips_cloudflare_internal_links() {
+        let html = r#"<body><a href="/cdn-cgi/l/email-protection#abc">[email protected]</a>
+            <a href="/about">About</a></body>"#;
+        let page = Url::parse("https://e.com/").unwrap();
+        let facts = extract(html, &page, 100);
+        assert_eq!(facts.links.len(), 1);
+        assert_eq!(facts.links[0].url, "https://e.com/about");
+    }
 
     #[test]
     fn extracts_fields_with_base_url_and_alt_states() {

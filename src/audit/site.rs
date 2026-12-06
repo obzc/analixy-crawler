@@ -69,12 +69,8 @@ pub fn analyze(
     duplicates(&tx, crawl_id)?;
     sitemap_report(&tx, crawl_id)?;
     orphans(&tx, crawl_id, settings, partial)?;
-    tx.execute(
-        "UPDATE url_grid SET issue_count =
-             (SELECT COUNT(*) FROM findings f WHERE f.url_id = url_grid.url_id)
-         WHERE crawl_id = ?1",
-        [crawl_id],
-    )?;
+    hreflang(&tx, crawl_id)?;
+    crate::storage::ignore::refresh_issue_counts(&tx, crawl_id)?;
     tx.commit()?;
     Ok(())
 }
@@ -334,6 +330,62 @@ fn duplicates(conn: &Connection, crawl_id: i64) -> Result<()> {
             finding.target = other;
             insert_finding(conn, crawl_id, r.get(0)?, &finding, true)?;
         }
+    }
+    Ok(())
+}
+
+/// hreflang clusters: every alternate must be an indexable 200 page that links back.
+/// Targets that were not crawled (other domains) cannot be judged and are skipped.
+fn hreflang(conn: &Connection, crawl_id: i64) -> Result<()> {
+    let add = |url_id: i64, rule, evidence: String, target: String| -> Result<()> {
+        let mut finding = Finding::new(rule, evidence);
+        finding.target = target;
+        insert_finding(conn, crawl_id, url_id, &finding, true)
+    };
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT a.url_id, a.target_norm, t.status, t.indexable, t.index_reason
+         FROM alternates a
+         JOIN url_grid s ON s.url_id = a.url_id
+         JOIN url_grid t ON t.crawl_id = s.crawl_id AND t.normalized = a.target_norm
+         WHERE s.crawl_id = ?1 AND a.target_norm <> s.normalized
+           AND t.state IN ('done', 'error')
+           AND NOT (t.status BETWEEN 200 AND 299 AND t.indexable = 'Yes')",
+    )?;
+    let mut rows = stmt.query([crawl_id])?;
+    while let Some(r) = rows.next()? {
+        let status: i64 = r.get(2)?;
+        let reason: String = r.get(4)?;
+        let why = if status == 0 {
+            reason
+        } else {
+            format!("HTTP {status}, {reason}")
+        };
+        add(
+            r.get(0)?,
+            "hreflang_target_not_ok",
+            format!("Alternate is not an indexable 200 page ({why})"),
+            r.get(1)?,
+        )?;
+    }
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT a.url_id, a.target_norm
+         FROM alternates a
+         JOIN url_grid s ON s.url_id = a.url_id
+         JOIN url_grid t ON t.crawl_id = s.crawl_id AND t.normalized = a.target_norm
+         WHERE s.crawl_id = ?1 AND a.target_norm <> s.normalized
+           AND t.state = 'done' AND t.status BETWEEN 200 AND 299 AND t.indexable = 'Yes'
+           AND NOT EXISTS (SELECT 1 FROM alternates b
+                           WHERE b.url_id = t.url_id AND b.target_norm = s.normalized)",
+    )?;
+    let mut rows = stmt.query([crawl_id])?;
+    while let Some(r) = rows.next()? {
+        let target: String = r.get(1)?;
+        add(
+            r.get(0)?,
+            "hreflang_return_missing",
+            format!("{target} does not list this page as an alternate"),
+            target,
+        )?;
     }
     Ok(())
 }

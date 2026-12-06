@@ -17,6 +17,11 @@ pub enum Tab {
 
 pub enum Action {
     Open(i64),
+    Ignore {
+        rule: String,
+        url: String,
+        target: String,
+    },
     Back,
     Close,
 }
@@ -44,6 +49,14 @@ pub fn show(
         }
         if ui.button("Copy URL").clicked() {
             ui.ctx().copy_text(detail.url.clone());
+        }
+        if ui
+            .button("Open in browser")
+            .on_hover_text(&detail.url)
+            .clicked()
+        {
+            ui.ctx()
+                .open_url(egui::OpenUrl::new_tab(detail.url.clone()));
         }
         ui.add(egui::Label::new(egui::RichText::new(&detail.url).strong()).truncate());
     });
@@ -106,11 +119,19 @@ pub fn show(
                     findings.sort_by_key(|(_, f)| focus != Some(f.rule.as_str()));
                     for (i, f) in findings {
                         let focused = focus == Some(f.rule.as_str());
-                        let target = ui
-                            .push_id(i, |ui| findings::card(ui, f, detail.id, focused))
+                        let clicked = ui
+                            .push_id(i, |ui| {
+                                findings::card(ui, f, detail.id, &detail.url, focused)
+                            })
                             .inner;
-                        if let Some(id) = target {
-                            action = Some(Action::Open(id));
+                        match clicked {
+                            Some(findings::CardAction::Inspect(id)) => {
+                                action = Some(Action::Open(id));
+                            }
+                            Some(findings::CardAction::Ignore { rule, url, target }) => {
+                                action = Some(Action::Ignore { rule, url, target });
+                            }
+                            None => {}
                         }
                         ui.add_space(4.0);
                     }

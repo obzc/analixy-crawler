@@ -1,17 +1,20 @@
 //! egui interface. Business rules live in the core modules; only state and
 //! commands are here.
 
+mod compare;
 mod dashboard;
 mod detail;
 mod external;
-mod findings;
+pub(crate) mod findings;
 mod results;
 mod setup;
+mod sitemap;
 mod theme;
 mod worker;
 
 use crate::audit::rules::{ERROR, WARNING, rule_title};
 use crate::crawler::{self, CrawlHandle};
+use crate::storage::ignore::{IgnoreRule, escape_glob};
 use crate::storage::{queries, status};
 use crate::update;
 use std::path::PathBuf;
@@ -32,6 +35,15 @@ enum View {
     Results,
     Issues,
     External,
+    Compare,
+    Sitemap,
+}
+
+/// The ignore dialog's editable patterns; `rule` is fixed by the finding it was opened from.
+struct IgnoreDraft {
+    rule: String,
+    url_pattern: String,
+    target_pattern: String,
 }
 
 pub struct App {
@@ -48,6 +60,16 @@ pub struct App {
     summary: queries::CrawlSummary,
     issues: Vec<queries::IssueRow>,
     health: queries::Health,
+    top_pages: Vec<queries::TopPage>,
+    fix_first: Vec<queries::IssueRow>,
+    ignore_rules: Vec<IgnoreRule>,
+    ignore_draft: Option<IgnoreDraft>,
+    comparison: Option<Box<crate::storage::compare::Comparison>>,
+    sitemap: Option<Box<queries::SitemapView>>,
+    /// Report dialog: open flag, the choices (kept for the session) and the changes checkbox.
+    report_open: bool,
+    report_options: crate::export::ReportOptions,
+    report_changes: bool,
     /// Whether the findings are expanded in the sidebar.
     issues_open: bool,
     external: Vec<queries::ExternalRow>,
@@ -97,6 +119,15 @@ impl App {
             summary: Default::default(),
             issues: Vec::new(),
             health: Default::default(),
+            top_pages: Vec::new(),
+            fix_first: Vec::new(),
+            ignore_rules: Vec::new(),
+            ignore_draft: None,
+            comparison: None,
+            sitemap: None,
+            report_open: false,
+            report_options: Default::default(),
+            report_changes: false,
             issues_open: true,
             external: Vec::new(),
             external_search: String::new(),
@@ -161,6 +192,12 @@ impl App {
         self.summary = Default::default();
         self.issues.clear();
         self.health = Default::default();
+        self.top_pages.clear();
+        self.fix_first.clear();
+        self.ignore_rules.clear();
+        self.ignore_draft = None;
+        self.comparison = None;
+        self.sitemap = None;
         self.external.clear();
         self.external_search.clear();
         self.results.query = queries::GridQuery {
@@ -169,6 +206,28 @@ impl App {
         };
         self.results.reset(&self.worker);
         self.worker.send(Request::Overview(crawl_id));
+        self.worker.send(Request::ListIgnore(project_id));
+    }
+
+    /// `(crawl id, created)` of the other completed crawls of the open project, newest first.
+    fn baselines(&self, crawl_id: i64) -> Vec<(i64, String)> {
+        self.projects
+            .iter()
+            .find(|p| Some(p.id) == self.project_id)
+            .map(|p| {
+                p.crawls
+                    .iter()
+                    .filter(|c| c.id != crawl_id && c.status == status::COMPLETED)
+                    .map(|c| (c.id, c.created.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn compare_with(&mut self, baseline: i64, current: i64) {
+        self.comparison = None;
+        self.view = View::Compare;
+        self.worker.send(Request::Compare { baseline, current });
     }
 
     fn select(&mut self, id: i64, remember: bool) {
@@ -191,6 +250,9 @@ impl App {
         self.worker.send(Request::Overview(crawl_id));
         if self.view == View::External {
             self.worker.send(Request::External(crawl_id));
+        }
+        if self.view == View::Sitemap {
+            self.worker.send(Request::Sitemap(crawl_id));
         }
         if let Some(id) = self.selected {
             self.worker.send(Request::Detail(id));
@@ -216,11 +278,15 @@ impl App {
                     summary,
                     issues,
                     health,
+                    top_pages,
+                    fix_first,
                 } => {
                     if Some(crawl_id) == self.crawl_id {
                         self.summary = summary;
                         self.issues = issues;
                         self.health = health;
+                        self.top_pages = top_pages;
+                        self.fix_first = fix_first;
                     }
                 }
                 Response::Detail(id, detail) => {
@@ -241,6 +307,23 @@ impl App {
                     self.engine = Some(crawler::spawn(self.db.clone(), crawl_id));
                     self.open_crawl(project_id, crawl_id);
                     self.worker.send(Request::Projects);
+                }
+                Response::Ignore(project_id, rules) => {
+                    if self.project_id == Some(project_id) {
+                        self.ignore_rules = rules;
+                        // Counters, lists and details depend on the rules.
+                        self.refresh();
+                    }
+                }
+                Response::Sitemap(crawl_id, view) => {
+                    if Some(crawl_id) == self.crawl_id {
+                        self.sitemap = Some(view);
+                    }
+                }
+                Response::Compare(c) => {
+                    if Some(c.current) == self.crawl_id {
+                        self.comparison = Some(c);
+                    }
                 }
                 Response::Message(m) => self.message = m,
                 Response::Error(e) => {
@@ -425,6 +508,13 @@ impl App {
             self.view = View::External;
             self.worker.send(Request::External(crawl_id));
         }
+        let sitemap = item(self.view == View::Sitemap, "Sitemap & robots".into());
+        if ui.add(sitemap).clicked()
+            && let Some(crawl_id) = self.crawl_id
+        {
+            self.view = View::Sitemap;
+            self.worker.send(Request::Sitemap(crawl_id));
+        }
 
         let arrow = if self.issues_open { "−" } else { "+" };
         let issues = egui::Button::selectable(
@@ -541,6 +631,26 @@ impl App {
             {
                 self.worker
                     .send(Request::ExportTable(self.results.query.clone(), path));
+            }
+            if ui
+                .button("Export markdown report…")
+                .on_hover_text("Findings with affected URLs, ready to hand to an AI assistant")
+                .clicked()
+            {
+                self.report_open = true;
+            }
+            let baselines = self.baselines(crawl_id);
+            let previous = baselines.iter().find(|c| c.0 < crawl_id).map(|c| c.0);
+            if ui
+                .add_enabled(
+                    previous.is_some() && self.summary.status == status::COMPLETED,
+                    egui::Button::new("Compare with previous crawl"),
+                )
+                .on_disabled_hover_text("Needs a finished crawl and an earlier completed crawl")
+                .clicked()
+                && let Some(baseline) = previous
+            {
+                self.compare_with(baseline, crawl_id);
             }
             // The broken link report also works during a crawl, with the data so far.
             if ui.button("Broken link report…").clicked()
@@ -709,9 +819,32 @@ impl App {
             }
             View::Dashboard => {
                 let finished = self.summary.status == status::COMPLETED;
-                match dashboard::show(ui, &self.health, &self.issues, finished) {
+                match dashboard::show(
+                    ui,
+                    &self.health,
+                    &self.issues,
+                    &self.fix_first,
+                    &self.top_pages,
+                    &self.ignore_rules,
+                    finished,
+                ) {
                     Some(dashboard::Action::Rule(rule)) => self.open_rule(rule),
+                    Some(dashboard::Action::OpenPage(id)) => {
+                        if self.results.query.rule.take().is_some() {
+                            self.results.reset(&self.worker);
+                        }
+                        self.view = View::Results;
+                        self.select(id, true);
+                    }
                     Some(dashboard::Action::Issues) => self.view = View::Issues,
+                    Some(dashboard::Action::DeleteIgnore(rule_id)) => {
+                        if let Some(project_id) = self.project_id {
+                            self.worker.send(Request::DeleteIgnore {
+                                project_id,
+                                rule_id,
+                            });
+                        }
+                    }
                     None => {}
                 }
             }
@@ -723,6 +856,22 @@ impl App {
                 }
             }
             View::Issues => self.issues_view(ui),
+            View::Sitemap => match &self.sitemap {
+                Some(view) => sitemap::show(ui, view),
+                None => {
+                    ui.weak("Loading…");
+                }
+            },
+            View::Compare => {
+                if let (Some(c), Some(crawl_id)) = (&self.comparison, self.crawl_id) {
+                    let choices = self.baselines(crawl_id);
+                    if let Some(baseline) = compare::show(ui, c, &choices) {
+                        self.compare_with(baseline, crawl_id);
+                    }
+                } else {
+                    ui.weak("Comparing…");
+                }
+            }
             View::External => {
                 if let Some(id) = external::show(ui, &self.external, &mut self.external_search) {
                     // Show the source page with its outlinks open.
@@ -735,8 +884,17 @@ impl App {
                 }
             }
         });
+        self.ignore_dialog(ui.ctx());
+        self.report_dialog(ui.ctx());
         match action {
             Some(detail::Action::Open(id)) => self.select(id, true),
+            Some(detail::Action::Ignore { rule, url, target }) => {
+                self.ignore_draft = Some(IgnoreDraft {
+                    rule,
+                    url_pattern: escape_glob(&url),
+                    target_pattern: escape_glob(&target),
+                });
+            }
             Some(detail::Action::Back) => {
                 if let Some(id) = self.history.pop() {
                     self.select(id, false);
@@ -752,6 +910,116 @@ impl App {
     }
 }
 
+impl App {
+    /// Choices for the markdown report; they are kept for the session.
+    fn report_dialog(&mut self, ctx: &egui::Context) {
+        if !self.report_open {
+            return;
+        }
+        let Some(crawl_id) = self.crawl_id else {
+            self.report_open = false;
+            return;
+        };
+        let previous = self
+            .baselines(crawl_id)
+            .into_iter()
+            .find(|c| c.0 < crawl_id)
+            .map(|c| c.0);
+        let (mut export, mut cancel) = (false, false);
+        egui::Window::new("Markdown report")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                let options = &mut self.report_options;
+                ui.label("Findings to include");
+                for (value, label) in [
+                    (3, "Errors only"),
+                    (2, "Errors and warnings"),
+                    (1, "All findings"),
+                ] {
+                    ui.radio_value(&mut options.min_severity, value, label);
+                }
+                ui.add_space(4.0);
+                ui.label("URLs listed per finding");
+                ui.horizontal(|ui| {
+                    for value in [10, 25, 100] {
+                        ui.radio_value(&mut options.urls_per_rule, value, value.to_string());
+                    }
+                });
+                ui.add_space(4.0);
+                ui.add_enabled(
+                    previous.is_some(),
+                    egui::Checkbox::new(
+                        &mut self.report_changes,
+                        "Include changes since previous crawl",
+                    ),
+                )
+                .on_disabled_hover_text("There is no earlier completed crawl");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    export = ui.add(theme::primary_button("Export…")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if export {
+            self.report_open = false;
+            if let Some(path) = save_dialog_as("analixy-report.md", "Markdown", &["md"]) {
+                let mut options = self.report_options.clone();
+                options.compare_with = previous.filter(|_| self.report_changes);
+                self.worker
+                    .send(Request::ExportReport(crawl_id, options, path));
+            }
+        } else if cancel {
+            self.report_open = false;
+        }
+    }
+
+    /// Confirms an ignore rule; the patterns start as the exact finding and can be widened.
+    fn ignore_dialog(&mut self, ctx: &egui::Context) {
+        let Some(draft) = &mut self.ignore_draft else {
+            return;
+        };
+        let mut add = false;
+        let mut cancel = false;
+        egui::Window::new("Ignore finding")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(format!("Finding: {}", rule_title(&draft.rule)));
+                ui.label(
+                    egui::RichText::new(
+                        "Matching findings are hidden in this project, in every crawl. \
+                         `*` matches any text; leave a field empty to match anything.",
+                    )
+                    .weak(),
+                );
+                ui.add_space(6.0);
+                ui.label("Page URL pattern");
+                ui.add(egui::TextEdit::singleline(&mut draft.url_pattern).desired_width(480.0));
+                ui.label("Target pattern");
+                ui.add(egui::TextEdit::singleline(&mut draft.target_pattern).desired_width(480.0));
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    add = ui.add(theme::primary_button("Add ignore rule")).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if add && let (Some(project_id), Some(draft)) = (self.project_id, self.ignore_draft.take())
+        {
+            self.worker.send(Request::AddIgnore {
+                project_id,
+                rule: draft.rule,
+                url_pattern: draft.url_pattern,
+                target_pattern: draft.target_pattern,
+            });
+        } else if cancel {
+            self.ignore_draft = None;
+        }
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
@@ -759,9 +1027,13 @@ impl eframe::App for App {
 }
 
 fn save_dialog(name: &str) -> Option<PathBuf> {
+    save_dialog_as(name, "CSV", &["csv"])
+}
+
+fn save_dialog_as(name: &str, filter: &str, extensions: &[&str]) -> Option<PathBuf> {
     rfd::FileDialog::new()
         .set_file_name(name)
-        .add_filter("CSV", &["csv"])
+        .add_filter(filter, extensions)
         .save_file()
 }
 

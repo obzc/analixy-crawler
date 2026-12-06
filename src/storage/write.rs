@@ -192,6 +192,7 @@ pub fn save_outcome(
     for sql in [
         "DELETE FROM responses WHERE url_id = ?1",
         "DELETE FROM page_facts WHERE url_id = ?1",
+        "DELETE FROM alternates WHERE url_id = ?1",
         "DELETE FROM links WHERE source_id = ?1",
         "DELETE FROM redirects WHERE url_id = ?1",
         "DELETE FROM findings WHERE url_id = ?1 AND site_wide = 0",
@@ -256,6 +257,19 @@ pub fn save_outcome(
             f.word_count as i64,
             f.content_hash
         ])?;
+        let mut alternate = conn.prepare_cached(
+            "INSERT INTO alternates (url_id, lang, target_norm) VALUES (?1, ?2, ?3)",
+        )?;
+        let mut seen = std::collections::HashSet::new();
+        for (lang, href) in &f.alternates {
+            let Some(target) = crate::crawler::urls::parse(href) else {
+                continue;
+            };
+            let target = crate::crawler::urls::normalize(&target);
+            if seen.insert((lang.to_ascii_lowercase(), target.clone())) {
+                alternate.execute(params![job.id, lang.to_ascii_lowercase(), target])?;
+            }
+        }
         let mut insert = conn.prepare_cached(
             "INSERT INTO links (crawl_id, source_id, target_url, target_norm, kind, anchor, rel,
                  alt, position, internal)
@@ -372,5 +386,14 @@ pub fn add_seed(
 ) -> Result<()> {
     conn.prepare_cached("INSERT OR IGNORE INTO seeds VALUES (?1, ?2, ?3, ?4, ?5)")?
         .execute(params![crawl_id, url, norm, origin, detail])?;
+    Ok(())
+}
+
+/// Keeps the robots.txt of the start origin for the sitemap and robots view.
+pub fn set_robots(conn: &Connection, crawl_id: i64, state: &str, text: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE crawls SET robots_state = ?2, robots_txt = ?3 WHERE id = ?1",
+        params![crawl_id, state, text],
+    )?;
     Ok(())
 }

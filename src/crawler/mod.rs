@@ -120,12 +120,16 @@ impl Shared {
         };
         match self.get_following(url, MAX_ROBOTS_BYTES).await {
             Ok(f) if (200..300).contains(&f.status) => {
-                Robots::parse(&String::from_utf8_lossy(&f.body), &self.settings.user_agent)
+                let text = String::from_utf8_lossy(&f.body).into_owned();
+                let mut robots = Robots::parse(&text, &self.settings.user_agent);
+                robots.text = text;
+                robots.state = "found";
+                robots
             }
             Ok(f) if f.status == 429 || f.status >= 500 => {
                 Robots::unreachable(format!("HTTP {}", f.status))
             }
-            Ok(_) => Robots::default(),
+            Ok(_) => Robots::missing(),
             Err(e) => Robots::unreachable(e),
         }
     }
@@ -368,6 +372,12 @@ async fn crawl(db: &Path, crawl_id: i64, control: &Control) -> Result<()> {
                 return Ok(());
             }
         }
+    }
+
+    // Keep the start origin's robots.txt for the sitemap and robots view.
+    if let Some(start) = urls::parse_user_input(&shared.settings.start_url) {
+        let robots = shared.robots_for(&start).await;
+        write::set_robots(&conn, crawl_id, robots.state, &robots.text)?;
     }
 
     let concurrency = shared.settings.concurrency.clamp(1, 64);

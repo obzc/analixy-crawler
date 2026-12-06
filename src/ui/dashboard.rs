@@ -1,8 +1,10 @@
 //! Site health dashboard: score, counters per severity and category cards.
 
+use super::findings::hint;
 use super::theme::{self, ERROR_COLOR, MUTED, OK_COLOR, PRIMARY, TEXT, WARN_COLOR};
 use crate::audit::rules::{ERROR, RULES, WARNING, rule_title, severity};
-use crate::storage::queries::{Health, IssueRow};
+use crate::storage::ignore::IgnoreRule;
+use crate::storage::queries::{Health, IssueRow, TopPage};
 use egui::{Color32, RichText, Stroke};
 
 const CATEGORIES: &[(&str, &[&str])] = &[
@@ -84,11 +86,27 @@ const CATEGORIES: &[(&str, &[&str])] = &[
             "orphan_candidate",
         ],
     ),
+    (
+        "International & social",
+        &[
+            "hreflang_invalid_code",
+            "hreflang_self_missing",
+            "hreflang_return_missing",
+            "hreflang_target_not_ok",
+            "og_title_missing",
+            "og_description_missing",
+            "og_image_missing",
+            "json_ld_invalid",
+            "json_ld_no_type",
+        ],
+    ),
 ];
 
 pub enum Action {
     Rule(String),
+    OpenPage(i64),
     Issues,
+    DeleteIgnore(i64),
 }
 
 fn severity_color(level: i64) -> Color32 {
@@ -103,6 +121,9 @@ pub fn show(
     ui: &mut egui::Ui,
     health: &Health,
     issues: &[IssueRow],
+    fix_first: &[IssueRow],
+    top_pages: &[TopPage],
+    ignored: &[IgnoreRule],
     finished: bool,
 ) -> Option<Action> {
     let mut action = None;
@@ -145,6 +166,61 @@ pub fn show(
                 });
             }
             ui.add_space(6.0);
+
+            if !fix_first.is_empty() || !top_pages.is_empty() {
+                ui.columns(2, |cells| {
+                    theme::card().show(&mut cells[0], |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Fix first").strong().color(TEXT));
+                        if fix_first.is_empty() {
+                            ui.colored_label(OK_COLOR, "Nothing to fix");
+                        }
+                        for issue in fix_first {
+                            if issue_line(ui, issue) {
+                                action = Some(Action::Rule(issue.rule.clone()));
+                            }
+                            let tip = hint(&issue.rule);
+                            if !tip.is_empty() {
+                                ui.label(RichText::new(tip).small().color(MUTED));
+                            }
+                        }
+                    });
+                    theme::card().show(&mut cells[1], |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new("Most affected pages").strong().color(TEXT));
+                        for page in top_pages {
+                            ui.horizontal(|ui| {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{} findings, {} errors",
+                                                page.findings, page.errors
+                                            ))
+                                            .color(MUTED),
+                                        );
+                                        ui.with_layout(
+                                            egui::Layout::left_to_right(egui::Align::Center),
+                                            |ui| {
+                                                let link = egui::Button::new(
+                                                    RichText::new(&page.url).color(PRIMARY),
+                                                )
+                                                .frame(false)
+                                                .truncate();
+                                                if ui.add(link).clicked() {
+                                                    action = Some(Action::OpenPage(page.url_id));
+                                                }
+                                            },
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
 
             for (row, chunk) in CATEGORIES.chunks(columns).enumerate() {
                 let found: Vec<Vec<&IssueRow>> = chunk
@@ -193,8 +269,35 @@ pub fn show(
                     action = Some(Action::Issues);
                 }
             });
+            if !ignored.is_empty() {
+                ui.add_space(12.0);
+                ui.label(RichText::new("Ignore rules").strong().color(TEXT));
+                for rule in ignored {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Remove").clicked() {
+                            action = Some(Action::DeleteIgnore(rule.id));
+                        }
+                        ui.label(RichText::new(describe_rule(rule)).color(MUTED));
+                    });
+                }
+            }
         });
     action
+}
+
+/// One line for an ignore rule, e.g. `Broken internal link · page any · target */missing`.
+fn describe_rule(rule: &IgnoreRule) -> String {
+    let any = |value: &str| if value.is_empty() { "any" } else { value }.to_owned();
+    let name = if rule.rule.is_empty() {
+        "Any finding".to_owned()
+    } else {
+        rule_title(&rule.rule).to_owned()
+    };
+    format!(
+        "{name} · page {} · target {}",
+        any(&rule.url_pattern),
+        any(&rule.target_pattern)
+    )
 }
 
 fn issue_line(ui: &mut egui::Ui, issue: &IssueRow) -> bool {
